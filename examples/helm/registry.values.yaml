@@ -1,0 +1,8 @@
+# Build and push these tags yourself; registry.example.com is a placeholder.
+images:
+  gateway: {repository: registry.example.com/pvctree/gateway, tag: dev}
+  agent: {repository: registry.example.com/pvctree/agent, tag: dev}
+  web: {repository: registry.example.com/pvctree/web, tag: dev}
+imagePullSecrets: [registry-pull]
+gateway:
+  watchNamespaces: [pvctree-example]

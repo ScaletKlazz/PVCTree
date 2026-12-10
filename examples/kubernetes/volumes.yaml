@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pvctree-example
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: active-data
+  namespace: pvctree-example
+  labels:
+    pvc-gateway.io/allow-read: "true"
+    pvc-gateway.io/allow-write: "true"
+    pvc-gateway.io/allow-mount: "true"
+spec:
+  accessModes: [ReadWriteOnce]
+  # Uncomment and set this when the cluster has no default StorageClass.
+  # storageClassName: your-filesystem-class
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: idle-data
+  namespace: pvctree-example
+  labels:
+    pvc-gateway.io/allow-read: "true"
+    pvc-gateway.io/allow-write: "true"
+    pvc-gateway.io/allow-mount: "true"
+spec:
+  accessModes: [ReadWriteOnce]
+  # storageClassName: your-filesystem-class
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-writer
+  namespace: pvctree-example
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: pvctree-example-writer}
+  template:
+    metadata:
+      labels: {app: pvctree-example-writer}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/os: linux}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: writer
+          image: busybox:1.37.0
+          command: [sh, -ec]
+          args:
+            - |
+              mkdir -p /data/example
+              printf 'Hello from the mounted workload\n' > /data/example/hello.txt
+              exec sleep 86400
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: active-data}
+---
+# This short-lived consumer also binds idle-data on WaitForFirstConsumer classes.
+# Delete the completed Job before asking pvcTree to start a temporary agent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-idle
+  namespace: pvctree-example
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/os: linux}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: seed
+          image: busybox:1.37.0
+          command: [sh, -ec]
+          args:
+            - |
+              mkdir -p /data/example
+              printf 'Hello from the idle volume\n' > /data/example/hello.txt
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: idle-data}

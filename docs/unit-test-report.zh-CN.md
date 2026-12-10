@@ -44,6 +44,12 @@ Go 数量不含子用例，包括单元测试，以及使用临时目录、模�
 - **浏览器流程未自动化**：语言切换、刷新后的选择记忆和布局已用模拟数据手动验证，不计入 150 条单元用例。建议补充覆盖首次进入、切换和刷新的浏览器用例。
 - [CI 工作流](../.github/workflows/ci.yml)配置在 PR 和推送到 `main` 时运行 Go 测试及前端测试、构建。本报告不是远程 CI 结果，也不代表配置了必过的分支保护。本轮未运行竞态检测，未测量 JavaScript 行覆盖率。
 
+## Helm Chart 检查：2026 年 12 月 10 日
+
+[Chart 测试](../charts/tests/render_test.go)已分别在 Helm 3.22.2 和 4.3.3 下本地通过，覆盖默认配置与三组示例、自定义 release 连接、Secret 引用、镜像 digest、组件开关和无效配置。[Helm CI 矩阵](../.github/workflows/ci.yml)会独立运行这些检查，结果与原有应用测试分开记录。
+
+三组渲染结果和[示例工作负载](../examples/kubernetes/volumes.yaml)共 41 个资源通过 Kubernetes 1.32 严格 schema 校验。Chart 打包成功，API 示例通过 `bash -n`。本轮验证了配置与清单结构，未在测试集群中执行安装、镜像拉取或 CSI 挂载。
+
 ## 本地复现
 
 ```bash

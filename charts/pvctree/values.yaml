@@ -1,0 +1,115 @@
+# Images must be built from this repository and made accessible to your cluster.
+fullnameOverride: ""
+existingSecret: pvc-gateway
+# Existing dockerconfigjson Secrets in the release namespace. They are also
+# copied into PVC namespaces when starting temporary volume agents.
+imagePullSecrets: []
+
+images:
+  gateway:
+    repository: pvc-gateway-gateway
+    tag: dev
+    digest: ""
+    pullPolicy: IfNotPresent
+  agent:
+    repository: pvc-gateway-agent
+    tag: dev
+    digest: ""
+    pullPolicy: IfNotPresent
+  web:
+    repository: pvc-gateway-web
+    tag: dev
+    digest: ""
+    pullPolicy: IfNotPresent
+
+rbac:
+  create: true
+
+gateway:
+  # The coordinator and index are single-active; replicas is intentionally fixed at 1.
+  watchNamespaces: []
+  clusterID: default
+  serviceAccount:
+    create: true
+    name: ""
+  podAnnotations: {}
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+  resources:
+    requests: {cpu: 200m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Runtime tuning only. Wiring, authentication and shared sync settings are
+  # configured by the chart and cannot be overridden here.
+  config:
+    PVCGW_AGENT_IDLE_TTL: "0"
+    PVCGW_AGENT_MAX_ACTIVE: "500"
+    PVCGW_AGENT_MAX_PER_NAMESPACE: "50"
+    PVCGW_FENCE_TIMEOUT: 10s
+    PVCGW_TOMBSTONE_TTL: 24h
+    PVCGW_DRAIN_TIMEOUT: 30s
+    PVCGW_CHUNK_SIZE: "1048576"
+    PVCGW_INDEX_PREFETCH_DEPTH: "3"
+    PVCGW_INDEX_PREFETCH_MAX_DIRS: "256"
+    PVCGW_KUBE_QPS: "50"
+    PVCGW_KUBE_BURST: "100"
+    PVCGW_RESUME_WAIT: 60s
+    PVCGW_MAX_TRANSFERS: "64"
+    PVCGW_MAX_TRANSFERS_PER_PVC: "32"
+    PVCGW_INDEX_MAX_BYTES: "536870912"
+    PVCGW_INDEX_MAX_BYTES_PER_PVC: "134217728"
+    PVCGW_INDEX_MAX_ENTRIES_PER_PVC: "1000000"
+    GOMEMLIMIT: 900MiB
+
+nodeAgent:
+  enabled: true
+  port: 8090
+  # Drives both gateway.PVCGW_NODE_SYNC_INTERVAL and agent.PVCGW_FULL_SYNC_INTERVAL.
+  syncInterval: 30s
+  kubeletPodsPath: /var/lib/kubelet/pods
+  serviceAccount:
+    create: true
+    name: ""
+  podAnnotations: {}
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations:
+    - {operator: Exists, effect: NoSchedule}
+  affinity: {}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  config:
+    PVCGW_OP_TIMEOUT: 5s
+    PVCGW_QUARANTINE: 60s
+    PVCGW_UPLOAD_TTL: 24h
+    PVCGW_WORKER_START_TIMEOUT: 30s
+    PVCGW_MAX_STUCK_WORKERS: "8"
+
+networkPolicy:
+  # Restricts node-agent ingress. Requires a NetworkPolicy-capable CNI.
+  enabled: true
+
+web:
+  enabled: true
+  replicas: 1
+  podAnnotations: {}
+  nodeSelector:
+    kubernetes.io/os: linux
+  tolerations: []
+  affinity: {}
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 128Mi}
+  service:
+    type: ClusterIP
+    port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  # Existing TLS Secrets in the release namespace; certificates are not generated.
+  tls: []

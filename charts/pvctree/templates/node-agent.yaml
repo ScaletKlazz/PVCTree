@@ -1,0 +1,83 @@
+{{- if .Values.nodeAgent.enabled }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "pvctree.fullname" . }}-node-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pvctree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node-agent
+spec:
+  selector:
+    matchLabels:
+      {{- include "pvctree.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: node-agent
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}}
+  template:
+    metadata:
+      {{- with .Values.nodeAgent.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "pvctree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: node-agent
+        pvc-gateway/role: node-agent
+    spec:
+      serviceAccountName: {{ include "pvctree.agentAccount" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.nodeAgent.nodeSelector | nindent 8 }}
+      {{- with .Values.nodeAgent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeAgent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "pvctree.image" .Values.images.agent | quote }}
+          imagePullPolicy: {{ .Values.images.agent.pullPolicy }}
+          args: ["--mode=node"]
+          ports: [{name: http, containerPort: {{ .Values.nodeAgent.port }}}]
+          env:
+            - {name: PVCGW_LISTEN, value: {{ printf ":%v" .Values.nodeAgent.port | quote }}}
+            - {name: PVCGW_GATEWAY_URL, value: {{ printf "http://%s-gateway.%s:8080" (include "pvctree.fullname" .) .Release.Namespace | quote }}}
+            - {name: PVCGW_KUBELET_PODS_DIR, value: /host/kubelet/pods}
+            - {name: PVCGW_FULL_SYNC_INTERVAL, value: {{ .Values.nodeAgent.syncInterval | quote }}}
+            {{- range $key, $value := .Values.nodeAgent.config }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - name: PVCGW_AGENT_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret | quote }}, key: agent-token-secret}
+          volumeMounts:
+            - {name: kubelet-pods, mountPath: /host/kubelet/pods, mountPropagation: HostToContainer}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 3}
+          resources:
+            {{- toYaml .Values.nodeAgent.resources | nindent 12 }}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, CHOWN]
+            seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: kubelet-pods
+          hostPath: {path: {{ .Values.nodeAgent.kubeletPodsPath | quote }}, type: Directory}
+{{- end }}

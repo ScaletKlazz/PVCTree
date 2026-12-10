@@ -1,0 +1,9 @@
+# Requires an installed Ingress controller and an existing TLS Secret.
+ingress:
+  enabled: true
+  # Set className to the name returned by: kubectl get ingressclass
+  className: ""
+  host: pvctree.example.com
+  tls:
+    - hosts: [pvctree.example.com]
+      secretName: pvctree-tls

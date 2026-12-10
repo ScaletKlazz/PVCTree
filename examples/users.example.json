@@ -1,0 +1,12 @@
+{
+  "users": [
+    {
+      "name": "example-user",
+      "token": "",
+      "grants": [
+        {"namespace": "pvctree-example", "pvc": "active-data", "perm": "write"},
+        {"namespace": "pvctree-example", "pvc": "idle-data", "perm": "write"}
+      ]
+    }
+  ]
+}

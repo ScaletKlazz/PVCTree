@@ -1,0 +1,29 @@
+{{- if and .Values.networkPolicy.enabled .Values.nodeAgent.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "pvctree.fullname" . }}-node-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pvctree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "pvctree.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: node-agent
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "pvctree.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: gateway
+        - podSelector:
+            matchLabels:
+              {{- include "pvctree.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: node-agent
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {pvc-gateway/role: volume-agent}
+      ports: [{protocol: TCP, port: {{ .Values.nodeAgent.port }}}]
+{{- end }}

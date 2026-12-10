@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pvctree.fullname" . }}-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pvctree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "pvctree.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      {{- with .Values.gateway.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "pvctree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: gateway
+    spec:
+      serviceAccountName: {{ include "pvctree.gatewayAccount" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.gateway.nodeSelector | nindent 8 }}
+      {{- with .Values.gateway.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gateway.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "pvctree.image" .Values.images.gateway | quote }}
+          imagePullPolicy: {{ .Values.images.gateway.pullPolicy }}
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: PVCGW_LISTEN, value: ":8080"}
+            - {name: PVCGW_MODE, value: cluster}
+            - name: PVCGW_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: PVCGW_WATCH_NAMESPACES, value: {{ join "," .Values.gateway.watchNamespaces | quote }}}
+            - {name: PVCGW_CLUSTER_ID, value: {{ .Values.gateway.clusterID | quote }}}
+            - {name: PVCGW_AGENT_IMAGE, value: {{ include "pvctree.image" .Values.images.agent | quote }}}
+            - {name: PVCGW_AGENT_PORT, value: {{ .Values.nodeAgent.port | quote }}}
+            - {name: PVCGW_AGENT_IMAGE_PULL_SECRETS, value: {{ join "," .Values.imagePullSecrets | quote }}}
+            - {name: PVCGW_NODE_SYNC_INTERVAL, value: {{ .Values.nodeAgent.syncInterval | quote }}}
+            {{- range $key, $value := .Values.gateway.config }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+            - name: PVCGW_AGENT_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret | quote }}, key: agent-token-secret}
+            - name: PVCGW_CURSOR_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.existingSecret | quote }}, key: cursor-secret}
+            - {name: PVCGW_USERS_FILE, value: /etc/pvc-gateway/users.json}
+          volumeMounts:
+            - {name: users, mountPath: /etc/pvc-gateway, readOnly: true}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: users
+          secret:
+            secretName: {{ .Values.existingSecret | quote }}
+            items: [{key: users.json, path: users.json}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pvctree.fullname" . }}-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pvctree.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "pvctree.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  ports: [{name: http, port: 8080, targetPort: http}]

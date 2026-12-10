@@ -44,6 +44,12 @@ The aggregate 81.6% is calculated from the Windows Go coverage profile. It measu
 - **Not automated browser coverage:** Language selection, persistence, and layout were checked manually with mock data when preparing the UI; they are not counted in the 150 unit tests. A browser test covering first visit, switch, and reload would catch persistence regressions.
 - The [CI workflow](../.github/workflows/ci.yml) is configured to run Go tests and web tests/build for pull requests and pushes to `main`. This report does not establish a remote CI result or branch-protection enforcement. Race detection and JavaScript line coverage were not part of this run.
 
+## Helm Chart Checks: December 10, 2026
+
+The [chart tests](../charts/tests/render_test.go) passed locally with Helm 3.22.2 and 4.3.3. They check the default and three example presets, custom release wiring, Secret references, image digests, optional components and invalid values. The [Helm CI matrix](../.github/workflows/ci.yml) runs these checks separately from the original application suites.
+
+Strict Kubernetes 1.32 schema validation passed for 41 rendered resources across the three presets and the [sample workloads](../examples/kubernetes/volumes.yaml). The chart packaged successfully, and the API example passed `bash -n`. This verifies configuration and manifest structure; no test cluster installation, image pull or CSI mount was performed in this check.
+
 ## Reproduce Locally
 
 ```bash

@@ -1,0 +1,14 @@
+apiVersion: v2
+name: pvctree
+description: Web file manager and mount coordinator for Kubernetes persistent volumes
+type: application
+version: 0.1.0
+home: https://github.com/ScaletKlazz/PVCTree
+icon: https://raw.githubusercontent.com/ScaletKlazz/PVCTree/main/docs/brand/pvctree-mark.png
+sources:
+  - https://github.com/ScaletKlazz/PVCTree
+keywords:
+  - kubernetes
+  - pvc
+  - storage
+  - file-manager

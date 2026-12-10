@@ -18,7 +18,8 @@
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong><br>
   <a href="#快速体验">快速体验</a> · <a href="#架构设计">架构设计</a> ·
-  <a href="docs/flows.zh-CN.md">功能流程</a> · <a href="#部署到-kubernetes">集群部署</a>
+  <a href="docs/flows.zh-CN.md">功能流程</a> · <a href="#部署到-kubernetes">集群部署</a> ·
+  <a href="examples/README.zh-CN.md">使用示例</a>
 </p>
 
 ## 界面截图
@@ -101,6 +102,19 @@ VITE_MOCK=0 VITE_GATEWAY=http://127.0.0.1:8080 bun run dev
 - [复制、移动与修改权限](docs/flows.zh-CN.md#jobs)
 
 ## 部署到 Kubernetes
+
+### Helm
+
+[pvcTree Chart](charts/pvctree/README.zh-CN.md)编排 Gateway、Node Agent 和 Web，支持镜像配置、引用已有认证 Secret，以及可选的 Ingress。按[安装与使用示例](examples/README.zh-CN.md)准备镜像和限定范围的凭据，再体验活跃卷和空闲卷。
+
+```bash
+helm upgrade --install pvctree ./charts/pvctree -n pvc-gateway --create-namespace \
+  -f examples/helm/registry.values.yaml --wait --timeout 5m
+```
+
+安装前先准备镜像和 Secret，并替换示例仓库地址。[本地 kind](examples/helm/kind.values.yaml) · [私有仓库](examples/helm/registry.values.yaml) · [Ingress](examples/helm/ingress.values.yaml) · [示例 PVC 与工作负载](examples/kubernetes/volumes.yaml) · [API 调用](examples/api/read-volume.sh)
+
+### Kustomize
 
 ```bash
 REGISTRY=registry.example.com/your-team

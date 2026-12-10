@@ -18,7 +18,8 @@
 <p align="center">
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a><br>
   <a href="#try-the-ui">Quick start</a> · <a href="#architecture">Architecture</a> ·
-  <a href="docs/flows.md">Workflows</a> · <a href="#deploy-to-kubernetes">Deployment</a>
+  <a href="docs/flows.md">Workflows</a> · <a href="#deploy-to-kubernetes">Deployment</a> ·
+  <a href="examples/README.md">Examples</a>
 </p>
 
 ## Screenshots
@@ -101,6 +102,19 @@ Sign in with `demo`. The Agent creates `tmp/vol-a` and `tmp/vol-b` from the [loc
 - [Copy, move and change permissions](docs/flows.md#jobs)
 
 ## Deploy to Kubernetes
+
+### Helm
+
+The [pvcTree chart](charts/pvctree/README.md) packages the Gateway, Node Agent and Web with configurable images, an existing authentication Secret and optional Ingress. Follow the [installation and usage examples](examples/README.md) to build/load images, create scoped credentials and try active and idle PVCs.
+
+```bash
+helm upgrade --install pvctree ./charts/pvctree -n pvc-gateway --create-namespace \
+  -f examples/helm/registry.values.yaml --wait --timeout 5m
+```
+
+Prepare the images and Secret first, and replace the example registry. [kind](examples/helm/kind.values.yaml) · [Private registry](examples/helm/registry.values.yaml) · [Ingress](examples/helm/ingress.values.yaml) · [PVC workloads](examples/kubernetes/volumes.yaml) · [API example](examples/api/read-volume.sh)
+
+### Kustomize
 
 ```bash
 REGISTRY=registry.example.com/your-team

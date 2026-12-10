@@ -1,0 +1,4 @@
+# Load the three locally built images into the kind cluster before installation.
+gateway:
+  clusterID: kind
+  watchNamespaces: [pvctree-example]

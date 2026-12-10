@@ -40,3 +40,34 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test
       - run: bun run build
+
+  helm:
+    name: Helm chart (${{ matrix.helm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        helm: [v3.22.2, v4.3.3]
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: ${{ matrix.helm }}
+      - run: helm lint --strict charts/pvctree
+      - run: go test -count=1 ./charts/tests
+      - run: bash -n examples/api/read-volume.sh
+      - name: Validate Kubernetes manifests
+        run: |
+          mkdir -p tmp/helm-check
+          for preset in kind registry ingress; do
+            helm template pvctree charts/pvctree -n pvc-gateway --kube-version 1.32.0 \
+              -f "examples/helm/${preset}.values.yaml" > "tmp/helm-check/${preset}.yaml"
+          done
+          go run github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0 \
+            -strict -summary -kubernetes-version 1.32.0 \
+            tmp/helm-check examples/kubernetes/volumes.yaml

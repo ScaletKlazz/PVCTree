@@ -1,0 +1,16 @@
+pvcTree is installed in {{ .Release.Namespace }}.
+
+The existing Secret {{ .Values.existingSecret }} must contain:
+  agent-token-secret, cursor-secret, users.json
+
+{{- if .Values.web.enabled }}
+Open a local connection:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pvctree.fullname" . }}-web 8080:{{ .Values.web.service.port }}
+  http://localhost:8080
+{{- else }}
+The web interface is disabled. Forward the gateway API if needed:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pvctree.fullname" . }}-gateway 8080:8080
+{{- end }}
+
+Use an access token from your users.json. The gateway is single-active.
+See examples/README.md or examples/README.zh-CN.md in the source repository.
