@@ -1,0 +1,20 @@
+{
+  "name": "pvc-gateway-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "vue": "^3.4.21",
+    "element-plus": "2.9.7",
+    "@element-plus/icons-vue": "^2.3.1"
+  },
+  "devDependencies": {
+    "vite": "^5.2.8",
+    "@vitejs/plugin-vue": "^5.0.4",
+    "vitest": "^1.6.0"
+  }
+}

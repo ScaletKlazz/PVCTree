@@ -1,0 +1,11 @@
+{
+  "users": [
+    {
+      "name": "demo-reader",
+      "token": "",
+      "grants": [
+        {"namespace": "demo-workloads", "pvc": "example-data", "perm": "read"}
+      ]
+    }
+  ]
+}

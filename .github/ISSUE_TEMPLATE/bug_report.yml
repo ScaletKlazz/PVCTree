@@ -1,0 +1,31 @@
+name: Bug report / 问题报告
+description: Report an unexpected behavior in pvcTree. / 报告 pvcTree 的异常行为。
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, see [SECURITY.md](https://github.com/ScaletKlazz/PVCTree/blob/main/SECURITY.md). Redact tokens, paths, and private cluster details.
+
+        如涉及安全漏洞，请阅读安全报告说明。请遮盖令牌、私有路径和集群信息。
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened? / 发生了什么？
+      description: Describe the actual and expected behavior. / 请描述实际结果和预期结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: List the steps from sign-in or startup. / 请从登录或启动开始列出操作。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 环境
+      description: Include the version or commit, browser and language, mock/local/Kubernetes mode, and the PVC access mode if applicable. / 请注明版本或提交、浏览器和语言、运行模式，以及相关 PVC 的访问模式。
+    validations:
+      required: true

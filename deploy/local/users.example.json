@@ -1,0 +1,3 @@
+{"users": [
+  {"name": "demo", "token": "demo", "grants": [{"namespace": "*", "pvc": "*", "perm": "write"}]}
+]}

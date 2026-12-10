@@ -1,0 +1,16 @@
+{
+  "agent": "http://127.0.0.1:8090",
+  "pvcs": [
+    {"uid": "local-vol-a", "pvUid": "local-pv-a", "namespace": "team-vision", "name": "vol-a", "capacity": 10737418240,
+     "accessModes": ["ReadWriteMany"], "readOnly": false, "path": "./tmp/vol-a",
+     "consumers": [
+       {"kind": "Job", "apiVersion": "batch.volcano.sh/v1alpha1", "name": "train-llama", "pods": [
+         {"name": "train-llama-worker-0", "node": "node18", "phase": "Running", "ready": true, "terminating": false,
+          "startedAt": "2026-12-03T05:44:52Z",
+          "mounts": [{"container": "worker", "mountPath": "/data", "subPath": "", "readOnly": false}], "mounted": true}]}
+     ]},
+    {"uid": "local-vol-b", "pvUid": "local-pv-b", "namespace": "team-llm", "name": "vol-b", "capacity": 5368709120,
+     "accessModes": ["ReadWriteOnce"], "readOnly": false, "path": "./tmp/vol-b",
+     "labels": {"pvc-gateway.io/allow-write": "false"}}
+  ]
+}

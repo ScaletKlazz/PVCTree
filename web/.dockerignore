@@ -1,0 +1,18 @@
+# Only send frontend build and runtime inputs to Docker.
+**
+!Dockerfile
+!package.json
+!bun.lock
+!index.html
+!vite.config.js
+!nginx-main.conf
+!nginx.conf
+!mock/**/*.js
+!src/**/*.js
+!src/**/*.vue
+!src/**/*.css
+**/*.test.js
+**/*.bench.js
+**/secrets/**
+**/*.local.*
+**/.*

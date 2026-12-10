@@ -1,0 +1,280 @@
+# pvc-gateway base. Provision the pvc-gateway Secret before starting workloads (see README).
+# Replace the three images (search "image:") with your registry before applying.
+# The env vars below are the runtime contract cmd/gateway and cmd/agent must read;
+# update both sides together.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pvc-gateway
+---
+# ---------------- gateway: File Gateway + Mount Coordinator + In-Memory Indexer ----------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pvc-gateway-gateway
+  namespace: pvc-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: pvc-gateway-gateway
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, persistentvolumes, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, create, delete]   # create/delete only for temporary agents (label-guarded in code)
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]   # per-PVC token secret of a temporary agent, created/deleted next to its pod; no read access
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, volumeattachments]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pvc-gateway-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: pvc-gateway-gateway
+subjects:
+  - kind: ServiceAccount
+    name: pvc-gateway-gateway
+    namespace: pvc-gateway
+---
+# Read access to the image pull secrets in the gateway's OWN namespace only (not cluster-wide): the coordinator copies them into
+# the namespace of a PVC when it creates a temporary agent there. Narrow it with resourceNames in deployment overlays.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pvc-gateway-gateway-pull-secrets
+  namespace: pvc-gateway
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pvc-gateway-gateway-pull-secrets
+  namespace: pvc-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pvc-gateway-gateway-pull-secrets
+subjects:
+  - kind: ServiceAccount
+    name: pvc-gateway-gateway
+    namespace: pvc-gateway
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pvc-gateway-gateway
+  namespace: pvc-gateway
+  labels: {app: pvc-gateway-gateway}
+spec:
+  replicas: 1                     # in-memory index is single-active; do not scale
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: pvc-gateway-gateway}
+  template:
+    metadata:
+      labels: {app: pvc-gateway-gateway}
+    spec:
+      serviceAccountName: pvc-gateway-gateway
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: gateway
+          image: pvc-gateway-gateway:dev
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: PVCGW_LISTEN, value: ":8080"}
+            - {name: PVCGW_MODE, value: "cluster"}                        # cluster | local (local: PVCGW_LOCAL_CONFIG, no Kubernetes)
+            - name: PVCGW_NAMESPACE                                       # the gateway's own namespace: where image pull secrets are read from
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: PVCGW_WATCH_NAMESPACES, value: ""}                   # comma list restricting PVC/Pod informers; empty = all namespaces
+            - {name: PVCGW_AGENT_IMAGE_PULL_SECRETS, value: ""}           # comma list of dockerconfigjson Secrets in the gateway namespace
+            - {name: PVCGW_CLUSTER_ID, value: "default"}
+            - {name: PVCGW_AGENT_PORT, value: "8090"}
+            - {name: PVCGW_AGENT_IMAGE, value: "pvc-gateway-agent:dev"}   # image for temporary Per-PVC agents
+            - {name: PVCGW_AGENT_IDLE_TTL, value: "0"}                       # 0: temp agents live until PVC deletion or node-agent takeover
+            - {name: PVCGW_AGENT_MAX_ACTIVE, value: "500"}
+            - {name: PVCGW_AGENT_MAX_PER_NAMESPACE, value: "50"}
+            - {name: PVCGW_FENCE_TIMEOUT, value: "10s"}                   # each fence / release call to an agent; a switch proceeds past a failing one only if that agent is gone
+            - {name: PVCGW_NODE_SYNC_INTERVAL, value: "30s"}              # must equal the node agents' PVCGW_FULL_SYNC_INTERVAL: silent for 2x this = node agent gone
+            - {name: PVCGW_TOMBSTONE_TTL, value: "24h"}                   # how long a deleted PVC UID is remembered (late requests get 410 until then)
+            - {name: PVCGW_DRAIN_TIMEOUT, value: "30s"}                   # old temporary agent waits this long for chunk leases after a switch
+            - {name: PVCGW_CHUNK_SIZE, value: "1048576"}                  # upload default part size and download sub-request size (1 MiB)
+            - {name: PVCGW_INDEX_PREFETCH_DEPTH, value: "3"}               # directory levels cached ahead of access; deeper ones only when opened
+            - {name: PVCGW_INDEX_PREFETCH_MAX_DIRS, value: "256"}          # background scans one access may start
+            - {name: PVCGW_KUBE_QPS, value: "50"}                       # client-go rate limit towards the API server
+            - {name: PVCGW_KUBE_BURST, value: "100"}
+            - {name: PVCGW_RESUME_WAIT, value: "60s"}                     # how long a transfer waits for a route before giving up
+            - {name: PVCGW_MAX_TRANSFERS, value: "64"}                    # concurrent up/downloads, whole gateway (429 beyond)
+            - {name: PVCGW_MAX_TRANSFERS_PER_PVC, value: "32"}
+            - {name: PVCGW_INDEX_MAX_BYTES, value: "536870912"}           # 512Mi, staging included
+            - {name: PVCGW_INDEX_MAX_BYTES_PER_PVC, value: "134217728"}   # 128Mi
+            - {name: PVCGW_INDEX_MAX_ENTRIES_PER_PVC, value: "1000000"}
+            - {name: GOMEMLIMIT, value: "900MiB"}                         # soft cap below the 1Gi limit
+            - name: PVCGW_AGENT_TOKEN_SECRET
+              valueFrom: {secretKeyRef: {name: pvc-gateway, key: agent-token-secret}}
+            - name: PVCGW_CURSOR_SECRET
+              valueFrom: {secretKeyRef: {name: pvc-gateway, key: cursor-secret}}
+            - {name: PVCGW_USERS_FILE, value: /etc/pvc-gateway/users.json}
+          volumeMounts:
+            - {name: users, mountPath: /etc/pvc-gateway, readOnly: true}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10, failureThreshold: 3}
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: users
+          secret:
+            secretName: pvc-gateway
+            items: [{key: users.json, path: users.json}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pvc-gateway-gateway
+  namespace: pvc-gateway
+spec:
+  selector: {app: pvc-gateway-gateway}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+# ---------------- Per-Node Agent ----------------
+# No Kubernetes API access: it reports mounts to the gateway, which resolves them via informers.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pvc-node-agent
+  namespace: pvc-gateway
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: pvc-node-agent
+  namespace: pvc-gateway
+  labels: {app: pvc-node-agent}
+spec:
+  selector:
+    matchLabels: {app: pvc-node-agent}
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}}
+  template:
+    metadata:
+      labels: {app: pvc-node-agent, pvc-gateway/role: node-agent}
+    spec:
+      serviceAccountName: pvc-node-agent
+      automountServiceAccountToken: false
+      tolerations:
+        - {operator: Exists, effect: NoSchedule}   # include GPU / dedicated nodes
+      containers:
+        - name: agent
+          image: pvc-gateway-agent:dev
+          args: ["--mode=node"]
+          ports: [{name: http, containerPort: 8090}]
+          env:
+            - {name: PVCGW_LISTEN, value: ":8090"}
+            - {name: PVCGW_GATEWAY_URL, value: "http://pvc-gateway-gateway.pvc-gateway:8080"}
+            - {name: PVCGW_KUBELET_PODS_DIR, value: /host/kubelet/pods}
+            - {name: PVCGW_FULL_SYNC_INTERVAL, value: "30s"}
+            - {name: PVCGW_OP_TIMEOUT, value: "5s"}
+            - {name: PVCGW_QUARANTINE, value: "60s"}
+            - {name: PVCGW_UPLOAD_TTL, value: "24h"}                      # abandoned .pvcgw-uploads/<id> temp files older than this (by mtime) are deleted; 0 = never
+            - {name: PVCGW_WORKER_START_TIMEOUT, value: "30s"}   # a new worker process must report ready within this; slow exec is not a hang
+            - {name: PVCGW_MAX_STUCK_WORKERS, value: "8"}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}   # reported to the gateway as this agent's address
+            - name: PVCGW_AGENT_TOKEN_SECRET
+              valueFrom: {secretKeyRef: {name: pvc-gateway, key: agent-token-secret}}
+          volumeMounts:
+            # HostToContainer: kubelet mounts/unmounts made after start become visible. Never Bidirectional.
+            - {name: kubelet-pods, mountPath: /host/kubelet/pods, mountPropagation: HostToContainer}
+          # Health must not touch any PVC: /healthz only checks the supervisor process.
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 3}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            runAsUser: 0                         # files on a PVC can belong to any UID
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER, CHOWN]
+            seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: kubelet-pods
+          hostPath: {path: /var/lib/kubelet/pods, type: Directory}   # adjust if kubelet --root-dir differs
+---
+# Only the gateway may call node agents. Temporary agents live in user namespaces;
+# the gateway creates the equivalent policy there together with the pod (M3).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pvc-node-agent
+  namespace: pvc-gateway
+spec:
+  podSelector: {matchLabels: {app: pvc-node-agent}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: pvc-gateway-gateway}}
+        # cross-agent copy/move: the destination agent pulls from the source agent (docs/design-move-copy-chmod.md §4)
+        - podSelector: {matchLabels: {app: pvc-node-agent}}
+        - namespaceSelector: {}
+          podSelector: {matchLabels: {pvc-gateway/role: volume-agent}}
+      ports: [{port: 8090}]
+---
+# ---------------- web ----------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pvc-gateway-web
+  namespace: pvc-gateway
+  labels: {app: pvc-gateway-web}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: pvc-gateway-web}
+  template:
+    metadata:
+      labels: {app: pvc-gateway-web}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web
+          image: pvc-gateway-web:dev
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /, port: http}, periodSeconds: 10}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pvc-gateway-web
+  namespace: pvc-gateway
+spec:
+  selector: {app: pvc-gateway-web}
+  ports: [{name: http, port: 80, targetPort: http}]
+# Local access via port-forward:  kubectl -n pvc-gateway port-forward svc/pvc-gateway-web 8080:80

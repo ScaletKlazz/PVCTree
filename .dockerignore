@@ -1,0 +1,12 @@
+# Only send backend build inputs to Docker.
+**
+!Dockerfile
+!go.mod
+!go.sum
+!cmd/**/*.go
+!internal/**/*.go
+**/*_test.go
+**/testdata/**
+**/secrets/**
+**/*.local.*
+**/.*

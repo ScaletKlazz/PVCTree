@@ -1,0 +1,54 @@
+/* Theme tokens shared by the file browser and its dialogs. */
+:root {
+    --c-primary: #1664ff;
+    --c-primary-hover: #017ee2;
+    --c-text: #161616;
+    --c-text-2: #525252;
+    --c-text-3: #999;
+    --c-border: #e1e3ea;
+    --c-th-bg: #f6f6fb;
+    --c-row-selected: #f4f9ff;
+    --c-page-bg: #f5f7fa;
+    --c-panel: #fff;
+    --c-sidebar: #f7f8fc;
+    --c-success: #18a058;
+    --c-success-bg: #e8f7ee;
+    --c-warning: #e2a93b;
+    --c-warning-bg: #fdf7eb;
+    --c-error: #b73b3b;
+    --c-error-bg: #faecec;
+    --c-info: #505a75;
+    --c-info-bg: #e6e9ee;
+    --c-slight: #e5f0f9;
+
+    --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-6: 24px;
+    --r-base: 2px; --r-panel: 4px;
+    --fs-base: 12px; --fs-section: 14px; --fs-title: 16px;
+    --ease: 150ms ease-out;
+
+    --el-color-primary: var(--c-primary);
+    --el-color-success: var(--c-success);
+    --el-color-warning: var(--c-warning);
+    --el-color-danger: var(--c-error);
+    --el-color-info: var(--c-info);
+    --el-border-color: var(--c-border);
+    --el-border-radius-base: var(--r-base);
+    --el-font-size-base: var(--fs-base);
+    --el-text-color-primary: var(--c-text);
+    --el-text-color-regular: var(--c-text-2);
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', Helvetica, Arial, sans-serif;
+    font-size: var(--fs-base);
+    color: var(--c-text);
+    background: var(--c-page-bg);
+    text-wrap: pretty;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+}
