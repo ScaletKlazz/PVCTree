@@ -1,25 +1,38 @@
-# pvcTree
+<h1 align="center">
+  <img src="docs/brand/pvctree-mark.png" width="76" height="76" align="middle" alt="">
+  pvcTree
+</h1>
 
-[简体中文](README.zh-CN.md)
+<p align="center">
+  <strong>A web file manager for Kubernetes persistent volumes</strong><br>
+  See which workloads mount a PersistentVolumeClaim (PVC), browse its directories, and transfer files.
+</p>
 
-pvcTree is a web file manager for Kubernetes PersistentVolumeClaims (PVCs). It shows which workloads use a volume and lets you work with files through an existing mount or a temporary access Pod, when policy permits.
+<p align="center">
+  <a href="https://github.com/ScaletKlazz/PVCTree/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI status on main" src="https://github.com/ScaletKlazz/PVCTree/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="go.mod"><img alt="Go version from go.mod" src="https://img.shields.io/github/go-mod/go-version/ScaletKlazz/PVCTree?label=Go&amp;logo=go&amp;logoColor=white&amp;color=007D9C"></a>
+  <a href="LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/License-Apache_2.0-2763AA"></a>
+  <a href="docs/benchmark-report.en.md"><img alt="Read the benchmark report" src="https://img.shields.io/badge/Benchmarks-Report-217A57"></a>
+</p>
 
-- Browse and search directory trees using an in-memory index and cursor pagination. Cached listings may be available when the volume is offline.
-- Upload files and folders, download files, and move or copy entries between accessible volumes. The task panel tracks uploads and background operations.
-- Inspect workload mounts and volume access status. Access depends on token grants, PVC policy labels, and the underlying mount.
-- Use English or Simplified Chinese, including on the sign-in screen. The language menu switches immediately and remembers your choice in this browser. **Follow browser** uses the first supported browser preference, falling back to English. File names and paths stay unchanged.
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a><br>
+  <a href="#try-the-ui">Quick start</a> · <a href="#architecture">Architecture</a> ·
+  <a href="docs/flows.md">Workflows</a> · <a href="#deploy-to-kubernetes">Deployment</a>
+</p>
 
 ## Screenshots
 
-**PVC browser and workload mounts**
+The bundled demo shows the volume list, directory tree and workload mounts without connecting to a cluster.
 
 ![PVC browser showing volumes, a directory tree, and workload mounts](docs/images/pvc-browser.jpg)
 
-**A directory with 100,000 demo entries**
+<details>
+<summary>See a directory with 100,000 demo entries</summary>
 
 ![Large directory with 200 entries loaded on the first page](docs/images/large-directory.en.jpg)
 
-Both screenshots use the bundled mock API; no cluster is needed to try the same views.
+</details>
 
 ## Try the UI
 
@@ -32,6 +45,13 @@ bun run dev
 ```
 
 Open `http://localhost:5174` and sign in with the demo token `demo`. Select `datasets-imagenet` and open `train/images` to see the large directory. Mock changes do not reach a Kubernetes cluster.
+
+## Features
+
+- **Browse and search.** Page through an in-memory directory index. Previously indexed directories may still be browsable when a volume is offline.
+- **Transfer files.** Upload files and folders, download files, and copy or move entries between accessible volumes. The task panel shows upload and job progress.
+- **Inspect mounts.** See which Pods use the volume. The gateway reuses a workload mount or creates a temporary access Pod when grants and PVC policy allow it.
+- **Choose a language.** The UI, including sign-in, follows the first supported browser language and falls back to English. Switch between English and Simplified Chinese at any time; the browser remembers the choice. File names and paths stay unchanged.
 
 ## Run Locally Without Kubernetes
 
@@ -148,7 +168,7 @@ go test ./...
 
 Read the [contributing guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). For security issues, follow the [security policy](SECURITY.md) instead of opening a public issue.
 
-See [Contributors](CONTRIBUTORS.md) for project credits.
+[Contributors](CONTRIBUTORS.md) · [Project logo](docs/brand/README.md)
 
 ## License
 

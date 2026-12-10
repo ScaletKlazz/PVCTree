@@ -1,25 +1,38 @@
-# pvcTree
+<h1 align="center">
+  <img src="docs/brand/pvctree-mark.png" width="76" height="76" align="middle" alt="">
+  pvcTree
+</h1>
 
-[English](README.md)
+<p align="center">
+  <strong>Kubernetes 持久卷的 Web 文件管理器</strong><br>
+  查看哪些工作负载正在使用持久卷声明（PVC），在浏览器中浏览目录、上传和下载文件。
+</p>
 
-pvcTree 是一个面向 Kubernetes 持久卷声明（PVC）的 Web 文件管理器。它能显示哪些工作负载在使用存储卷，并按策略通过已有挂载点或临时访问 Pod 读写文件。
+<p align="center">
+  <a href="https://github.com/ScaletKlazz/PVCTree/actions/workflows/ci.yml?query=branch%3Amain"><img alt="查看主分支的持续集成记录" src="https://img.shields.io/badge/持续集成-运行记录-325B8D?logo=githubactions&amp;logoColor=white"></a>
+  <a href="go.mod"><img alt="go.mod 指定的 Go 版本" src="https://img.shields.io/github/go-mod/go-version/ScaletKlazz/PVCTree?label=Go&amp;logo=go&amp;logoColor=white&amp;color=007D9C"></a>
+  <a href="LICENSE"><img alt="Apache 2.0 许可证" src="https://img.shields.io/badge/许可证-Apache_2.0-2763AA"></a>
+  <a href="docs/benchmark-report.md"><img alt="查看中文性能基准报告" src="https://img.shields.io/badge/性能基准-实测报告-217A57"></a>
+</p>
 
-- 浏览目录树、按名称搜索文件；内存索引和游标分页让大目录分批加载。离线时，如果已有索引，仍可浏览缓存列表。
-- 上传文件和文件夹、下载文件，在有权限的卷之间复制或移动文件。上传进度和后台操作可在任务面板中查看。
-- 查看卷的访问状态和工作负载的挂载信息。访问受令牌授权、PVC 策略标签和实际挂载条件约束。
-- 登录页和管理界面都支持简体中文与英文。点击右上角立即切换，浏览器会记住选择。选「跟随浏览器」会使用浏览器偏好中排在最前的支持语言，其余情况回退到英文。切换不改变文件名和路径。
+<p align="center">
+  <a href="README.md">English</a> · <strong>简体中文</strong><br>
+  <a href="#快速体验">快速体验</a> · <a href="#架构设计">架构设计</a> ·
+  <a href="docs/flows.zh-CN.md">功能流程</a> · <a href="#部署到-kubernetes">集群部署</a>
+</p>
 
 ## 界面截图
 
-**PVC 文件浏览和工作负载挂载**
+下面的演示界面同时显示卷列表、目录树和工作负载的挂载路径，无需连接集群。
 
 ![存储卷、目录树与工作负载挂载信息](docs/images/pvc-browser.zh-CN.jpg)
 
-**包含 10 万条演示记录的大目录**
+<details>
+<summary>查看包含 10 万条演示记录的大目录</summary>
 
 ![大目录的分页列表，首批已加载 200 项](docs/images/large-directory.jpg)
 
-截图使用项目自带的模拟 API，无需 Kubernetes 集群即可体验。
+</details>
 
 ## 快速体验
 
@@ -32,6 +45,13 @@ bun run dev
 ```
 
 打开 `http://localhost:5174`，用演示令牌 `demo` 登录。选择 `datasets-imagenet`，打开 `train/images` 即可浏览大目录。演示操作不会改动任何 Kubernetes 集群。
+
+## 主要功能
+
+- **浏览与搜索：** 按名称查找文件，通过游标对目录条目分页。卷离线时，仍可浏览已有索引的目录。
+- **文件传输：** 上传文件和文件夹、下载文件，或在有权限的卷之间复制和移动文件。任务面板会显示上传和后台任务的进度。
+- **查看挂载：** 查看哪些 Pod 正在使用卷。授权和卷策略允许时，网关会复用工作负载的挂载，或启动临时访问 Pod。
+- **中英文切换：** 登录页和管理界面默认跟随浏览器，选取首个支持的语言，否则回退到英文。手动切换后，浏览器会记住你的选择，文件名和路径保持原样。
 
 ## 无 Kubernetes 本地运行
 
@@ -148,7 +168,7 @@ go test ./...
 
 欢迎阅读[贡献指南](CONTRIBUTING.md)和[社区行为准则](CODE_OF_CONDUCT.md)。涉及安全的问题请按[安全报告说明](SECURITY.md)私下反馈。
 
-项目致谢见[贡献者名单](CONTRIBUTORS.md)。
+[贡献者名单](CONTRIBUTORS.md) · [项目 Logo](docs/brand/README.md)
 
 ## 许可证
 
