@@ -93,7 +93,7 @@ func TestMoveLocalConflictPolicies(t *testing.T) { // overwrite | skip | rename,
 	put(t, v, "src2.txt", "newer")
 	res, err = l.MoveLocalDetailed(context.Background(), v, "/src2.txt", v, "/dst.txt", ConflictOverwrite, nil)
 	must(t, err)
-	if res.Path != "/dst.txt" || readAll(t, v, "dst.txt") != "newer" {
+	if res.Path != "/dst.txt" || readAll(t, v, "dst.txt") != "newer" || existsIn(t, v, "src2.txt") {
 		t.Fatalf("overwrite: %+v", res)
 	}
 	if _, err := l.MoveLocalDetailed(context.Background(), v, "/nope", v, "/x", ConflictRename, nil); !errors.Is(err, fs.ErrNotExist) {
@@ -135,7 +135,8 @@ func TestTransferSkipsSpecialFilesAndKeepsSymlinks(t *testing.T) {
 	if err := os.Symlink("real.txt", filepath.Join(v.Path, "d", "link")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if err := os.Symlink("/etc/passwd", filepath.Join(v.Path, "d", "outside")); err != nil {
+	linkTarget := filepath.Join(t.TempDir(), "fixture.txt")
+	if err := os.Symlink(linkTarget, filepath.Join(v.Path, "d", "outside")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	var p prog
@@ -148,11 +149,10 @@ func TestTransferSkipsSpecialFilesAndKeepsSymlinks(t *testing.T) {
 	if tgt != "real.txt" {
 		t.Fatalf("a symlink is copied as a link, not dereferenced: %q", tgt)
 	}
-	if got, _ := os.Readlink(filepath.Join(v.Path, "e", "outside")); got != "/etc/passwd" {
-		t.Fatalf("%q", got)
-	}
-	if data, err := os.ReadFile(filepath.Join(v.Path, "e", "outside")); err == nil {
-		t.Fatalf("the link must stay a link, it now reads %q", data)
+	got, err := os.Readlink(filepath.Join(v.Path, "e", "outside"))
+	must(t, err)
+	if got != linkTarget {
+		t.Fatal("copy changed the absolute symlink target")
 	}
 }
 
@@ -357,10 +357,12 @@ func TestChmodNonRecursive(t *testing.T) {
 	l, v := LocalFS{}, newVol(t, "u")
 	put(t, v, "d/a.txt", "x")
 	put(t, v, "d/sub/b.txt", "y")
+	restoreTestDirAccess(t, v, "d")
 	res, err := l.Chmod(context.Background(), v, []string{"/d"}, &ChmodSpec{Mode: ptrMode(0o640)}, nil)
 	must(t, err)
 	if runtime.GOOS != "windows" {
-		fi, _ := os.Stat(filepath.Join(v.Path, "d"))
+		fi, err := os.Stat(filepath.Join(v.Path, "d"))
+		must(t, err)
 		if fi.Mode().Perm() != 0o640 {
 			t.Fatalf("%v", fi.Mode())
 		}
@@ -374,6 +376,7 @@ func TestChmodRecursive(t *testing.T) {
 	l, v := LocalFS{}, newVol(t, "u")
 	put(t, v, "d/a.txt", "x")
 	put(t, v, "d/sub/b.txt", "y")
+	restoreTestDirAccess(t, v, "d", "d/sub")
 	var p prog
 	res, err := l.Chmod(context.Background(), v, []string{"/d"}, &ChmodSpec{Mode: ptrMode(0o600), Recursive: true}, p.emit)
 	must(t, err)
@@ -381,13 +384,42 @@ func TestChmodRecursive(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	if runtime.GOOS != "windows" {
-		for _, f := range []string{"d/a.txt", "d/sub/b.txt"} {
-			fi, _ := os.Stat(filepath.Join(v.Path, f))
+		for _, f := range []string{"d", "d/sub", "d/a.txt", "d/sub/b.txt"} {
+			name := filepath.Join(v.Path, f)
+			fi, err := os.Stat(name)
+			must(t, err)
 			if fi.Mode().Perm() != 0o600 {
 				t.Fatalf("%s %v", f, fi.Mode())
 			}
+			if fi.IsDir() {
+				must(t, os.Chmod(name, 0o700)) // inspect children after verifying the directory itself
+			}
 		}
 	}
+}
+
+func TestChmodRecursiveRestoresTraversal(t *testing.T) {
+	l, v := LocalFS{}, newVol(t, "u")
+	put(t, v, "d/file", "x")
+	restoreTestDirAccess(t, v, "d")
+	must(t, os.Chmod(filepath.Join(v.Path, "d"), 0o600))
+	res, err := l.Chmod(context.Background(), v, []string{"/d"}, &ChmodSpec{Mode: ptrMode(0o700), Recursive: true}, nil)
+	must(t, err)
+	if res.Files != 2 || len(res.Failed) != 0 {
+		t.Fatalf("expected both entries to be changed: %+v", res)
+	}
+}
+
+// Restore parents before children so TempDir cleanup works for an unprivileged owner on Unix.
+func restoreTestDirAccess(t *testing.T, v Volume, dirs ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, dir := range dirs {
+			if err := os.Chmod(filepath.Join(v.Path, dir), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+	})
 }
 
 func TestChmodValidatesMode(t *testing.T) {

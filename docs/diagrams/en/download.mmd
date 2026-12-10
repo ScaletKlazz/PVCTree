@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant B as Browser
+    participant G as Gateway
+    participant A as Current Agent
+    B->>G: Request a signed link for a file
+    G-->>B: URL and expiry
+    B->>G: Open URL
+    G->>G: Verify signature, expiry and current read grant
+    loop Until the requested bytes are delivered
+        G->>A: Resolve route, acquire lease, request byte range
+        A-->>G: Bytes and file identity (ETag)
+        G-->>B: Stream bytes and track delivered offset
+    end

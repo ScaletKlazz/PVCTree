@@ -220,11 +220,7 @@ func (t *xfer) renameWhole(src, dst string) error {
 			return err
 		}
 	}
-	if handled, err := renameNoReplace(t.srcVol, src, target); handled {
-		if err != nil {
-			return err
-		}
-	} else if err := mapErr(t.srcRoot.Rename(src, target)); err != nil {
+	if err := t.commit(src, target); err != nil {
 		return err
 	}
 	t.res.Path = "/" + target
@@ -532,20 +528,14 @@ func (t *xfer) tempFor(dst string) (string, *os.File, error) {
 	return "", nil, fmt.Errorf("%w: no free temp name in %s", fs.ErrExist, dir)
 }
 
-// commit renames the temp file into place: no-replace unless the policy overwrites.
-func (t *xfer) commit(tmp, dst string) error {
+// commit installs a moved entry or a completed copy using the destination's conflict policy.
+func (t *xfer) commit(src, dst string) error {
 	if t.conflict != ConflictOverwrite {
-		if handled, err := renameNoReplace(t.dstVol, tmp, dst); handled {
+		if handled, err := renameNoReplace(t.dstVol, src, dst); handled {
 			return err
 		}
-	} else {
-		// overwrite: rename over the target (atomic); renameNoReplace would refuse
 	}
-	r := t.root()
-	if err := mapErr(r.Rename(tmp, dst)); err != nil {
-		return err
-	}
-	return nil
+	return mapErr(t.root().Rename(src, dst))
 }
 
 func (t *xfer) copyLink(src, dst string) {

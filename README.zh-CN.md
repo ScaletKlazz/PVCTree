@@ -63,18 +63,7 @@ VITE_MOCK=0 VITE_GATEWAY=http://127.0.0.1:8080 bun run dev
 
 ## 架构设计
 
-```mermaid
-flowchart LR
-    Web["Web 界面"] --> API["网关 API 与令牌授权"]
-    API --> Index["内存目录索引"]
-    API --> Router["卷访问协调器"]
-    Router --> K8s["Kubernetes API"]
-    Router -->|"签名请求：复用已有挂载"| Node["Node Agent DaemonSet"]
-    Router -->|"签名请求：按需挂载"| Volume["每 PVC 的 Agent Pod"]
-    Node -.->|"上报挂载发现结果"| Router
-    Node --> FS["PVC 文件系统"]
-    Volume --> FS
-```
+[查看架构图](docs/diagrams/zh-CN/architecture.png) · [Mermaid 源文件](docs/diagrams/zh-CN/architecture.mmd)
 
 - [网关](cmd/gateway)检查令牌授权以及 `pvc-gateway.io/allow-read`、`pvc-gateway.io/allow-write`、`pvc-gateway.io/allow-mount` 标签。[协调器](internal/coordinator)选择访问路由，按需管理临时访问 Pod。单纯浏览不会触发 `WaitForFirstConsumer` 类型的 PVC 绑定。
 - [Agent](cmd/agent)从节点或单卷 Pod 中读写文件系统。本地模式使用相同的 API，直接连接固定配置的 Agent，不依赖 Kubernetes。

@@ -1,0 +1,11 @@
+flowchart TD
+    E["PVC, PV, Pod or node mount report changes"] --> C["Coordinator reconciles the PVC"]
+    C --> B{"Bound filesystem PVC with read access?"}
+    B -->|No| N["No file route"]
+    B -->|Yes| R{"Eligible workload mount reported?"}
+    R -->|Yes| F["Fence the old route if one exists"]
+    F -->|Safe to switch| A["Publish the Node Agent route at a new generation"]
+    A --> D["Retire the old temporary Agent after drain or timeout"]
+    R -->|No| T{"Demand and policy permit a temporary mount?"}
+    T -->|Yes and safe| V["Start or reuse a per-PVC Agent"]
+    T -->|No or busy| W["Remain unavailable or wait for the workload"]

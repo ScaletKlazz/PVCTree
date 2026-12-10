@@ -1,0 +1,12 @@
+flowchart TD
+    J["Submit operation"] --> K{"Operation"}
+    K -->|Copy or move| G["Check source grant and destination write grant"]
+    G --> R{"Same PVC or same Agent?"}
+    R -->|Yes| L["One Agent performs the transfer"]
+    R -->|No| P["Destination Agent pulls file bytes from source Agent"]
+    P --> M["On move, gateway requests source removal after transfer"]
+    K -->|Recursive chmod| C["Agent walks paths and applies permissions"]
+    L --> U["Gateway records job progress"]
+    M --> U
+    C --> U
+    U --> B["Client polls status or requests cancellation"]

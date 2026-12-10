@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant B as 浏览器
+    participant G as 网关
+    participant A as 当前文件代理
+    B->>G: 为指定文件申请签名下载链接
+    G-->>B: 返回链接与到期时间
+    B->>G: 打开链接
+    G->>G: 检查签名、有效期和当前读权限
+    loop 直到请求范围内的字节全部发出
+        G->>A: 选择路由、获取租约、请求一段字节
+        A-->>G: 返回字节与文件版本标识
+        G-->>B: 输出字节并记录已发送的位置
+    end

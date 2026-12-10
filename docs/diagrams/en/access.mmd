@@ -1,0 +1,9 @@
+flowchart TD
+    T["Present access token"] --> L["List PVCs visible under the user's read grants"]
+    L --> O["Select a PVC and operation"]
+    O --> P{"Grant and PVC policy allow it?"}
+    P -->|No| D["Return an error before file access"]
+    P -->|Yes| Q{"What is requested?"}
+    Q -->|Consumers| K["Read Kubernetes workload and mount metadata"]
+    K --> R["Return workloads, Pods and mount paths"]
+    Q -->|File operation| F["Use the directory index or a live Agent"]

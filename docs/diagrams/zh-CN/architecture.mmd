@@ -1,0 +1,10 @@
+flowchart LR
+    Web["Web 界面"] --> API["网关 API 与令牌授权"]
+    API --> Index["内存目录索引"]
+    API --> Router["卷访问协调器"]
+    Router --> K8s["Kubernetes API"]
+    Router -->|"签名请求：复用已有挂载"| Node["Node Agent DaemonSet"]
+    Router -->|"签名请求：按需挂载"| Volume["每 PVC 的 Agent Pod"]
+    Node -.->|"上报挂载发现结果"| Router
+    Node --> FS["PVC 文件系统"]
+    Volume --> FS

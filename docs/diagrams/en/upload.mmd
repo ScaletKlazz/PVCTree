@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant B as Browser
+    participant G as Gateway
+    participant A as Agent
+    B->>G: Create an upload for path and size
+    G-->>B: Session ID and part size
+    loop Each missing part
+        B->>G: Part number, bytes and SHA-256
+        G->>A: Stream to the part offset on the PVC
+        A-->>G: Confirm length and hash
+        G-->>B: Mark part received
+    end
+    B->>G: Complete the upload
+    G->>A: Finalize the file once all parts are present
+    A-->>G: File entry and whole-file SHA-256
+    G-->>B: Update index and return result

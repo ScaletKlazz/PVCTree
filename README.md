@@ -63,18 +63,7 @@ Sign in with `demo`. The Agent creates `tmp/vol-a` and `tmp/vol-b` from the [loc
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Web["Web UI"] --> API["Gateway API and token grants"]
-    API --> Index["In-memory directory index"]
-    API --> Router["Volume coordinator"]
-    Router --> K8s["Kubernetes API"]
-    Router -->|"Signed requests to existing mounts"| Node["Node Agent DaemonSet"]
-    Router -->|"Signed requests to on-demand mounts"| Volume["Per-PVC Agent Pod"]
-    Node -.->|"Mount discovery"| Router
-    Node --> FS["PVC filesystem"]
-    Volume --> FS
-```
+[View the architecture diagram](docs/diagrams/en/architecture.png) · [Mermaid source](docs/diagrams/en/architecture.mmd)
 
 - The [gateway](cmd/gateway) checks token grants and the `pvc-gateway.io/allow-read`, `allow-write`, and `allow-mount` labels. The [coordinator](internal/coordinator) selects a route and manages temporary access Pods when needed. A PVC waiting for its first consumer is not bound just by browsing.
 - The [Agent](cmd/agent) performs filesystem I/O on the node or in a per-PVC Pod. Local mode uses the same API and a statically configured Agent instead of Kubernetes.

@@ -44,7 +44,7 @@ func (l LocalFS) Chmod(ctx context.Context, v Volume, paths []string, spec *Chmo
 		if err := guard(v, resolve{rel, true}); err != nil {
 			return res, err
 		}
-		if err := c.apply(rel, true); err != nil {
+		if err := c.apply(rel); err != nil {
 			return res, err
 		}
 	}
@@ -60,10 +60,31 @@ type chmod struct {
 	res  *ChmodResult
 }
 
-// apply changes one entry; recurse decides whether a directory is walked. A per-entry permission error is kept in the result.
-func (c *chmod) apply(rel string, recurse bool) error {
+func (c *chmod) apply(rel string) error {
 	if err := c.ctx.Err(); err != nil {
 		return err
+	}
+	fi, err := c.root.Lstat(rel)
+	if err != nil {
+		return mapErr(err)
+	}
+	walk := c.spec.Recursive && fi.IsDir()
+	// Leave directories traversable until their children are done. A locked directory
+	// whose owner is being granted read and search access must instead be unlocked first.
+	unlockFirst := walk && c.spec.UID == nil && c.spec.GID == nil && c.spec.Mode != nil &&
+		fi.Mode().Perm()&0o500 != 0o500 && *c.spec.Mode&0o500 == 0o500
+	if walk && !unlockFirst {
+		if err := c.children(rel); err != nil {
+			return err
+		}
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		// The path may have been replaced by a symlink while walking the children.
+		fi, err = c.root.Lstat(rel)
+		if err != nil {
+			return mapErr(err)
+		}
 	}
 	// lchown first: changing the owner clears set-user-ID/set-group-ID bits, so the mode is applied afterwards.
 	if c.spec.UID != nil || c.spec.GID != nil {
@@ -81,10 +102,6 @@ func (c *chmod) apply(rel string, recurse bool) error {
 			return mapErr(err)
 		}
 	}
-	fi, err := c.root.Lstat(rel)
-	if err != nil {
-		return mapErr(err)
-	}
 	isLink := fi.Mode()&fs.ModeSymlink != 0
 	if c.spec.Mode != nil && !isLink { // a symlink's mode is meaningless: never touch the target through it
 		if err := c.root.Chmod(rel, fs.FileMode(*c.spec.Mode)); err != nil {
@@ -100,9 +117,13 @@ func (c *chmod) apply(rel string, recurse bool) error {
 			return err
 		}
 	}
-	if !recurse || !c.spec.Recursive || !fi.IsDir() {
-		return nil
+	if unlockFirst {
+		return c.children(rel)
 	}
+	return nil
+}
+
+func (c *chmod) children(rel string) error {
 	d, err := c.root.Open(rel)
 	if err != nil {
 		return mapErr(err)
@@ -114,7 +135,7 @@ func (c *chmod) apply(rel string, recurse bool) error {
 	}
 	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	for _, e := range ents {
-		if err := c.apply(path.Join(rel, e.Name()), true); err != nil {
+		if err := c.apply(path.Join(rel, e.Name())); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,9 @@
+flowchart LR
+    B["Browser"] -->|Upload bytes| G["Gateway"]
+    G -->|Upload stream| A["Serving Agent"]
+    A -->|Write file| V[("PVC filesystem")]
+    V -->|Read file| A
+    A -->|Requested byte range| G
+    G -->|Download stream| B
+    A -.->|Directory entries| I["Directory index in gateway RAM"]
+    I -.->|Page or search hits| G

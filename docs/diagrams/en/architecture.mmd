@@ -1,0 +1,10 @@
+flowchart LR
+    Web["Web UI"] --> API["Gateway API and token grants"]
+    API --> Index["In-memory directory index"]
+    API --> Router["Volume coordinator"]
+    Router --> K8s["Kubernetes API"]
+    Router -->|"Signed requests to existing mounts"| Node["Node Agent DaemonSet"]
+    Router -->|"Signed requests to on-demand mounts"| Volume["Per-PVC Agent Pod"]
+    Node -.->|"Mount discovery"| Router
+    Node --> FS["PVC filesystem"]
+    Volume --> FS

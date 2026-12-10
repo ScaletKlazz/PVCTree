@@ -183,6 +183,7 @@ func TestHTTPChmod(t *testing.T) {
 	// recursive is a stream
 	must(t, os.MkdirAll(filepath.Join(e.vols[0].Path, "d", "sub"), 0o755))
 	must(t, os.WriteFile(filepath.Join(e.vols[0].Path, "d", "sub", "b.txt"), []byte("y"), 0o644))
+	restoreTestDirAccess(t, e.vols[0], "d", "d/sub")
 	st, err := e.c.ChmodStream(context.Background(), e.tok(t, e.vols[0].UID, auth.PermWrite), ChmodRequest{VolUID: e.vols[0].UID, Paths: []string{"/d"}, Mode: &mode, Recursive: true})
 	must(t, err)
 	defer st.Close()

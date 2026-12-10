@@ -1,0 +1,11 @@
+flowchart TD
+    Q["Open a directory"] --> M{"First-page consistency"}
+    M -->|index-only| I["Return cached entries or IndexMiss"]
+    M -->|prefer-index| H{"Directory indexed?"}
+    H -->|Yes| P["Return a page and a cursor if more entries exist"]
+    H -->|No| S["Request a live directory scan"]
+    M -->|live| S
+    S -->|Agent available| U["Index the entries"] --> P
+    S -->|Mount not ready| W["WaitingForMount"]
+    F["Explicit refresh"] --> S
+    N["Search by name"] --> X["Search indexed entries and return coverage"]
