@@ -6,7 +6,7 @@ Chart 编排单实例 Gateway、Node Agent DaemonSet、Web、Service、RBAC 和�
 
 ## 安装准备
 
-- 使用 Helm 3 或 4，以及 Linux Kubernetes 集群。三个镜像需要从本仓库构建；默认的 `:dev` 是本地构建名称，并非已发布的镜像。
+- 使用 Helm 3 或 4，以及 Linux Kubernetes 集群。源码目录默认引用本地 `:dev` 镜像，OCI 发布包使用已推送的 GHCR 镜像 digest，见[发布与安装说明](../../docs/publishing.zh-CN.md)。
 - 预先创建下面说明的认证 Secret。签名密钥和访问令牌不放入 Helm values。
 - Node Agent 需要访问 kubelet 的 Pods 目录，并具备指定的文件访问 capabilities。kubelet 根目录不同时请修改 `nodeAgent.kubeletPodsPath`。健康检查不会读取 PVC。
 - 准入策略需允许 release 命名空间中的节点代理使用 hostPath 和指定 capabilities，并允许被监听的 PVC 命名空间运行 root 文件访问代理。

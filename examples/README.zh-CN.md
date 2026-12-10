@@ -4,6 +4,8 @@
 
 下面使用 Bash，从仓库根目录执行。需要 Helm、kubectl、Docker、OpenSSL、jq；kind 方案还需要 kind。先用 `kubectl config current-context` 确认目标集群。示例使用 Linux 文件系统卷和集群默认 StorageClass。
 
+使用 [GHCR 发布版](../docs/publishing.zh-CN.md#安装发布版)时，先完成第 2 步的凭据准备，再安装 OCI Chart，最后继续第 4 步；下面的镜像构建和加载步骤用于源码安装。
+
 ## 1. 准备镜像
 
 已有名为 `pvctree` 的本地 kind 集群时：

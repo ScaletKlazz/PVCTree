@@ -103,16 +103,16 @@ VITE_MOCK=0 VITE_GATEWAY=http://127.0.0.1:8080 bun run dev
 
 ## 部署到 Kubernetes
 
-### Helm
+### Helm（GHCR）
 
 [pvcTree Chart](charts/pvctree/README.zh-CN.md)编排 Gateway、Node Agent 和 Web，支持镜像配置、引用已有认证 Secret，以及可选的 Ingress。按[安装与使用示例](examples/README.zh-CN.md)准备镜像和限定范围的凭据，再体验活跃卷和空闲卷。
 
 ```bash
-helm upgrade --install pvctree ./charts/pvctree -n pvc-gateway --create-namespace \
-  -f examples/helm/registry.values.yaml --wait --timeout 5m
+helm upgrade --install pvctree oci://ghcr.io/scaletklazz/charts/pvctree \
+  --version 0.1.0 -n pvc-gateway --create-namespace --wait --timeout 5m
 ```
 
-安装前先准备镜像和 Secret，并替换示例仓库地址。[本地 kind](examples/helm/kind.values.yaml) · [私有仓库](examples/helm/registry.values.yaml) · [Ingress](examples/helm/ingress.values.yaml) · [示例 PVC 与工作负载](examples/kubernetes/volumes.yaml) · [API 调用](examples/api/read-volume.sh)
+安装前先准备认证 Secret。发布版 Chart 按 digest 固定引用配套的三个 GHCR 镜像。源码构建使用 `./charts/pvctree`，再选择本地或镜像仓库配置。[发布与包可见性](docs/publishing.zh-CN.md) · [本地 kind](examples/helm/kind.values.yaml) · [私有仓库](examples/helm/registry.values.yaml) · [Ingress](examples/helm/ingress.values.yaml) · [示例 PVC 与工作负载](examples/kubernetes/volumes.yaml) · [API 调用](examples/api/read-volume.sh)
 
 ### Kustomize
 

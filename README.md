@@ -103,16 +103,16 @@ Sign in with `demo`. The Agent creates `tmp/vol-a` and `tmp/vol-b` from the [loc
 
 ## Deploy to Kubernetes
 
-### Helm
+### Helm (GHCR)
 
 The [pvcTree chart](charts/pvctree/README.md) packages the Gateway, Node Agent and Web with configurable images, an existing authentication Secret and optional Ingress. Follow the [installation and usage examples](examples/README.md) to build/load images, create scoped credentials and try active and idle PVCs.
 
 ```bash
-helm upgrade --install pvctree ./charts/pvctree -n pvc-gateway --create-namespace \
-  -f examples/helm/registry.values.yaml --wait --timeout 5m
+helm upgrade --install pvctree oci://ghcr.io/scaletklazz/charts/pvctree \
+  --version 0.1.0 -n pvc-gateway --create-namespace --wait --timeout 5m
 ```
 
-Prepare the images and Secret first, and replace the example registry. [kind](examples/helm/kind.values.yaml) · [Private registry](examples/helm/registry.values.yaml) · [Ingress](examples/helm/ingress.values.yaml) · [PVC workloads](examples/kubernetes/volumes.yaml) · [API example](examples/api/read-volume.sh)
+Prepare the authentication Secret first. The published chart pins its three matching GHCR images by digest. For source builds, install `./charts/pvctree` with one of the local or registry presets. [Publishing and package visibility](docs/publishing.md) · [kind](examples/helm/kind.values.yaml) · [Private registry](examples/helm/registry.values.yaml) · [Ingress](examples/helm/ingress.values.yaml) · [PVC workloads](examples/kubernetes/volumes.yaml) · [API example](examples/api/read-volume.sh)
 
 ### Kustomize
 

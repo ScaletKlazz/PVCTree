@@ -6,9 +6,12 @@
 # The runtime images are FROM scratch (the binaries are static, CGO_ENABLED=0), so no base image has to be pulled for them.
 ARG GO_IMAGE=golang:1.27-alpine
 
-FROM ${GO_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 WORKDIR /src
-ENV CGO_ENABLED=0 GOPROXY=https://goproxy.cn,direct
+ARG TARGETOS
+ARG TARGETARCH
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOPROXY=$GOPROXY
 COPY go.* ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd ./cmd

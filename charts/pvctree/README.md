@@ -6,7 +6,7 @@ The chart installs one Gateway Deployment, a Node Agent DaemonSet, the Web Deplo
 
 ## Before installation
 
-- Use Helm 3 or 4 and a Linux Kubernetes cluster. Build the three images from this repository; the default `:dev` names are local build outputs, not published images.
+- Use Helm 3 or 4 and a Linux Kubernetes cluster. The source checkout defaults to local `:dev` images. The OCI release package uses published GHCR image digests; see [publishing and installation](../../docs/publishing.md).
 - Create the existing authentication Secret described below. The chart never generates or stores signing keys or user tokens in Helm values.
 - The Node Agent needs the kubelet Pods directory and file-access capabilities. Adjust `nodeAgent.kubeletPodsPath` if the kubelet root differs. Its health probes do not access a PVC.
 - Admission policy must allow the Node Agent's hostPath and capabilities in the release namespace, and root file-access agents in watched PVC namespaces.

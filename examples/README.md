@@ -4,6 +4,8 @@
 
 Commands below are Bash, run from the repository root. You need Helm, kubectl, Docker, OpenSSL and jq; the kind option also needs kind. Confirm your intended cluster with `kubectl config current-context`. The manifests use Linux filesystem PVCs and the cluster's default StorageClass.
 
+For a [published GHCR release](../docs/publishing.md#install-a-published-release), prepare the credentials in step 2, install the OCI chart, then continue with step 4. The build/load steps below are for source installations.
+
 ## 1. Make images available
 
 For an existing local kind cluster named `pvctree`:

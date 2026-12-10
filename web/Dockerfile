@@ -4,7 +4,7 @@
 ARG BUN_IMAGE=oven/bun:1
 ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.27-alpine
 
-FROM ${BUN_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS build
 WORKDIR /app
 COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile

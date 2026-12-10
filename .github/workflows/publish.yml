@@ -1,0 +1,158 @@
+name: Publish images and Helm chart
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  prepare:
+    needs: checks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      owner: ${{ steps.release.outputs.owner }}
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - id: release
+        name: Validate release version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          go run ./tools/release-chart -check -version "$version" -repository "$GITHUB_REPOSITORY"
+          printf 'version=%s\nowner=%s\n' "$version" "${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: prepare
+    name: Publish ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {component: gateway, context: ., file: ./Dockerfile, target: gateway}
+          - {component: agent, context: ., file: ./Dockerfile, target: agent}
+          - {component: web, context: ./web, file: ./web/Dockerfile, target: ""}
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7.4.0
+        id: build
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ needs.prepare.outputs.owner }}/pvctree-${{ matrix.component }}:v${{ needs.prepare.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.licenses=Apache-2.0
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          provenance: mode=max
+      - name: Record published digest
+        env:
+          COMPONENT: ${{ matrix.component }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p tmp/digests
+          printf '%s\n' "$DIGEST" > "tmp/digests/$COMPONENT.digest"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: image-digest-${{ matrix.component }}
+          path: tmp/digests/${{ matrix.component }}.digest
+          retention-days: 14
+
+  chart:
+    name: Publish Helm chart
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      OWNER: ${{ needs.prepare.outputs.owner }}
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: image-digest-*
+          path: tmp/digests
+          merge-multiple: true
+      - name: Package the chart with immutable images
+        run: |
+          go run ./tools/release-chart -version "$VERSION" -repository "$GITHUB_REPOSITORY"
+          helm lint --strict tmp/release-chart
+          mkdir -p tmp/charts
+          helm package tmp/release-chart --destination tmp/charts
+      - name: Login to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Push and verify the chart
+        run: |
+          helm push "tmp/charts/pvctree-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+          mkdir -p tmp/verify
+          helm pull "oci://ghcr.io/$OWNER/charts/pvctree" --version "$VERSION" --destination tmp/verify
+          helm template verify "tmp/verify/pvctree-$VERSION.tgz" > tmp/verify/rendered.yaml
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pvctree-chart-${{ env.VERSION }}
+          path: tmp/charts/*.tgz
+          retention-days: 30
+
+  public-pull:
+    name: Verify anonymous pulls
+    needs: [prepare, chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      OWNER: ${{ needs.prepare.outputs.owner }}
+    steps:
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Pull all images and the chart without credentials
+        run: |
+          for component in gateway agent web; do
+            docker buildx imagetools inspect "ghcr.io/$OWNER/pvctree-$component:v$VERSION" > /dev/null
+          done
+          mkdir -p tmp/public-chart
+          helm pull "oci://ghcr.io/$OWNER/charts/pvctree" --version "$VERSION" --destination tmp/public-chart
+          helm template verify "tmp/public-chart/pvctree-$VERSION.tgz" > /dev/null
