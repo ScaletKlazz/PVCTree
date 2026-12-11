@@ -39,13 +39,15 @@ type Config struct {
 	Sleep func(ctx context.Context, d time.Duration) error // injected in tests
 	Logf  func(format string, args ...any)
 
-	ChunkSize          int64         // upload default part size and download sub-request size; default 1 MiB
-	MaxPartSize        int64         // default 16 MiB
-	ResumeWait         time.Duration // how long a transfer waits for a route; default 60s
-	MaxResumes         int           // per chunk; default 3
-	MaxTransfers       int           // global; default 64
-	MaxTransfersPerPVC int           // default 32
-	IdempotencyMax     int           // default 10000
+	ChunkSize              int64         // upload default part size and download sub-request size; default 1 MiB
+	MaxPartSize            int64         // default 16 MiB
+	ResumeWait             time.Duration // how long a transfer waits for a route; default 60s
+	MaxResumes             int           // per chunk; default 3
+	MaxTransfers           int           // global; default 64
+	MaxTransfersPerPVC     int           // default 32
+	IdempotencyMax         int           // default 10000
+	PolicyCheckInterval    time.Duration // running-job authorization check; default 1s
+	ReadLeaseRenewInterval time.Duration // cross-agent source lease heartbeat; default 20s
 }
 
 type Server struct {
@@ -103,6 +105,12 @@ func New(cfg Config) *Server {
 	}
 	if cfg.IdempotencyMax <= 0 {
 		cfg.IdempotencyMax = 10000
+	}
+	if cfg.PolicyCheckInterval <= 0 {
+		cfg.PolicyCheckInterval = time.Second
+	}
+	if cfg.ReadLeaseRenewInterval <= 0 || cfg.ReadLeaseRenewInterval > agent.ReadLeaseTTL/2 {
+		cfg.ReadLeaseRenewInterval = agent.ReadLeaseTTL / 3
 	}
 	s := &Server{cfg: cfg, idem: newIdem(cfg.IdempotencyMax, 10*time.Minute, cfg.Now), slots: newSlots(cfg.MaxTransfers, cfg.MaxTransfersPerPVC),
 		uploads: map[string]*session{}}

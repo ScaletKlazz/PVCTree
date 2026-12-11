@@ -37,9 +37,9 @@ func validID(id string) bool {
 	return true
 }
 
-// PutPart streams body into the temp file at offset, hashing on the way. size must match the body exactly.
-// An empty sha256hex skips verification. After a mismatch the byte range may hold bad data; the caller
-// must not treat the part as done and a retry overwrites it.
+// PutPart stages and verifies a part before writing its range into the upload.
+// A failed or disconnected retry cannot damage a previously acknowledged range.
+// An empty sha256hex skips verification (the gateway always requires a digest).
 func (LocalFS) PutPart(v Volume, id string, offset, size int64, body io.Reader, sha256hex string) error {
 	if v.ReadOnly {
 		return ErrReadOnly
@@ -69,15 +69,18 @@ func (LocalFS) PutPart(v Volume, id string, offset, size int64, body io.Reader, 
 	if err := r.Mkdir(uploadDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return mapErr(err)
 	}
-	f, err := r.OpenFile(uploadDir+"/"+id, os.O_WRONLY|os.O_CREATE, 0o600)
+	var nonce [16]byte
+	if _, err := io.ReadFull(cryptoRand, nonce[:]); err != nil {
+		return err
+	}
+	stage := uploadDir + "/part-" + hex.EncodeToString(nonce[:])
+	f, err := r.OpenFile(stage, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return mapErr(err)
 	}
+	defer func() { _ = f.Close(); _ = r.Remove(stage) }()
 	h := sha256.New()
-	n, err := copyPooled(io.NewOffsetWriter(f, offset), io.TeeReader(io.LimitReader(body, size+1), h))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
+	n, err := copyPooled(f, io.TeeReader(io.LimitReader(body, size+1), h))
 	switch {
 	case err != nil:
 		return err
@@ -86,7 +89,18 @@ func (LocalFS) PutPart(v Volume, id string, offset, size int64, body io.Reader, 
 	case want != nil && !equal(h.Sum(nil), want):
 		return ErrChecksum
 	}
-	return nil
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	out, err := r.OpenFile(uploadDir+"/"+id, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return mapErr(err)
+	}
+	_, err = copyPooled(io.NewOffsetWriter(out, offset), f)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func equal(a, b []byte) bool { return hex.EncodeToString(a) == hex.EncodeToString(b) }

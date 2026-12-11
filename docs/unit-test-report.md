@@ -2,6 +2,26 @@
 
 [简体中文](unit-test-report.zh-CN.md) · [Benchmark report](benchmark-report.en.md) · [README](../README.md)
 
+## Reliability Regressions: December 11, 2026
+
+The final `go test -p 1 -count=1 ./...` run passes 328 top-level tests, including Helm 4.3.3 chart checks and the release tool; four Windows symlink cases are skipped. `go vet ./...` and the full Agent, Gateway and coordinator test packages under `go test -race -p 1 -count=1` also pass. The web suite passes 152 tests across 21 files; its production build succeeds with a bundle-size advisory. These checks use Windows, temporary files, fake Kubernetes clients and loopback HTTP, not a deployed cluster.
+
+| Area | Regression evidence |
+| --- | --- |
+| Delete context | [Actual Vue handlers](../web/src/deleteContext.test.js) keep queued deletes and retries on the original PVC even when selection changes during confirmation or execution. |
+| Concurrent uploads | [Gateway tests](../internal/gateway/upload_concurrency_test.go) cover overlapping retries, parallel independent parts, commit exclusion, active-session sweeping and digest retention after ambiguous failures; [Agent tests](../internal/agent/safety_test.go) verify a late bad retry cannot alter a committed file. |
+| Fencing and restart | [Every transfer endpoint](../internal/agent/safety_test.go) rejects stale tokens; [coordinator tests](../internal/coordinator/generation_test.go) recover both surviving Node Agents and temporary Agents, probe both endpoints, and fail closed when recovery fails. |
+| Release cancellation | [Concurrent HTTP tests](../internal/agent/safety_test.go) cancel all four requests for each of scan, copy, move, pull and chmod. Cross-volume copy/move also register the source volume. |
+| Revoked authorization | [Job tests](../internal/gateway/job_access_test.go) reject subsequent files after policy/grant changes or PV rebinding, cancel silent copy/chmod/pull operations, preserve a move's source on revocation, and prevent remote cancellation from being reported as success. The default silent-operation check interval is one second after updated policy is visible to the gateway. |
+| Cross-Agent lifetime | [Lease tests](../internal/agent/read_lease_test.go) cover file/UID/endpoint restrictions, renewal, expiry, fencing and active-read cancellation. [Gateway tests](../internal/gateway/read_lease_test.go) advance a controlled clock to 75 seconds during a multi-range pull and cancel on renewal failure. This is an expiry regression, not a measured large-file throughput run. |
+| Verification and status | [Checksum tests](../internal/agent/safety_test.go) propagate target read errors. [Status tests and benchmark](../internal/gateway/upload_concurrency_test.go) check sorted snapshots and independent session locking. |
+
+The existing cross-Agent file move + `skip` behavior is intentionally preserved and tested: keep the existing destination and delete the source. Permission revocation cancels remaining work; it does not roll back already completed changes.
+
+Reproduce the concurrency check with `go test -race -p 1 ./internal/agent ./internal/gateway ./internal/coordinator`; the [CI workflow](../.github/workflows/ci.yml) now includes this gate. The Vue tests execute the production SFC handlers with mocked dialogs/network calls, not a browser render.
+
+**Upgrade boundary:** generation discovery and renewable file-read leases are new internal Agent APIs. Gateway, Node Agent and already-running per-PVC Agent versions must be updated together. Older Agents fail closed. No real CSI, Linux-only mount/security path or deployed mixed-version upgrade was exercised in this local run. The December 9 coverage numbers below are historical, not a coverage measurement of these changes.
+
 ## Local Run: December 9, 2026
 
 Environment: Windows 11 Pro (`amd64`), Go 1.27.0, Bun 1.3.14, Node.js 25.2.1, and Vitest 1.6.1. This run used the local source tree, not a published release or a GitHub Actions run.

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -115,7 +116,7 @@ func (s *Server) xferRoutes(mux *http.ServeMux) {
 
 // xferHandler reads the JSON body, opens the progress stream, runs the operation and closes the stream with a summary or an error.
 func (s *Server) xferHandler(op func(*progressWriter, *http.Request, []byte) error) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return s.guard(auth.PermWrite, func(w http.ResponseWriter, r *http.Request, _ Volume) {
 		body, err := readBody(r, 1<<20)
 		if err != nil {
 			writeErr(w, err) // nothing has been streamed yet: a normal error response
@@ -129,7 +130,7 @@ func (s *Server) xferHandler(op func(*progressWriter, *http.Request, []byte) err
 			}
 			_ = pw.send(summaryLine{Done: true, Error: toWire(err)})
 		}
-	}
+	})
 }
 
 // claims verifies the bearer token and returns it.
@@ -184,18 +185,32 @@ func (s *Server) pair(r *http.Request, srcUID, dstUID, srcNeed string) (src, dst
 // checkVols: the token is bound to one volume UID; the operation names the volumes it needs. The token must be for the volume
 // whose permission is checked, with at least need.
 func (s *Server) checkVols(r *http.Request, uid, need string) (Volume, error) {
-	c, err := s.claims(r)
-	if err != nil {
-		return Volume{}, err
-	}
-	if c.UID != uid || !auth.Allows(c.Perm, need) {
+	if uid != r.PathValue("uid") {
 		return Volume{}, ErrForbidden
 	}
-	v, ok := s.Volumes(uid)
-	if !ok {
-		return Volume{}, ErrUnknownVolume
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return s.checkTok(tok, uid, need)
+}
+
+// The outer guard tracks the destination. Cross-volume operations must also be
+// cancelled when their source mount is released.
+func (s *Server) beginPair(r *http.Request, b transferBody, need string) (context.Context, Volume, Volume, func(), error) {
+	if b.DstUID != r.PathValue("uid") {
+		return nil, Volume{}, Volume{}, nil, ErrForbidden
 	}
-	return v, nil
+	src, dst, err := s.pair(r, b.SrcUID, b.DstUID, need)
+	if err != nil {
+		return nil, src, dst, nil, err
+	}
+	if b.SrcUID == b.DstUID {
+		return r.Context(), src, dst, func() {}, nil
+	}
+	var c auth.AgentClaims
+	if err := s.Tokens.Verify(r.Header.Get(SourceTokenHeader), &c); err != nil {
+		return nil, src, dst, nil, ErrUnauthorized
+	}
+	ctx, src, done, err := s.begin(r.Context(), c)
+	return ctx, src, dst, done, err
 }
 
 func (s *Server) doCopy(pw *progressWriter, r *http.Request, body []byte) error {
@@ -203,11 +218,12 @@ func (s *Server) doCopy(pw *progressWriter, r *http.Request, body []byte) error 
 	if err := json.Unmarshal(body, &b); err != nil {
 		return fmt.Errorf("%w: body must be a JSON transfer request", ErrBadRequest)
 	}
-	src, dst, err := s.pair(r, b.SrcUID, b.DstUID, auth.PermRead)
+	ctx, src, dst, finish, err := s.beginPair(r, b, auth.PermRead)
 	if err != nil {
 		return err
 	}
-	sum, err := s.Ops.CopyLocalDetailed(r.Context(), src, b.SrcPath, dst, b.DstPath, b.Conflict, pw.progress)
+	defer finish()
+	sum, err := s.Ops.CopyLocalDetailed(ctx, src, b.SrcPath, dst, b.DstPath, b.Conflict, pw.progress)
 	if err != nil {
 		return err
 	}
@@ -219,11 +235,12 @@ func (s *Server) doMove(pw *progressWriter, r *http.Request, body []byte) error 
 	if err := json.Unmarshal(body, &b); err != nil {
 		return fmt.Errorf("%w: body must be a JSON transfer request", ErrBadRequest)
 	}
-	src, dst, err := s.pair(r, b.SrcUID, b.DstUID, auth.PermWrite) // moving deletes the source: write on both
+	ctx, src, dst, finish, err := s.beginPair(r, b, auth.PermWrite) // moving deletes the source: write on both
 	if err != nil {
 		return err
 	}
-	sum, err := s.Ops.MoveLocalDetailed(r.Context(), src, b.SrcPath, dst, b.DstPath, b.Conflict, pw.progress)
+	defer finish()
+	sum, err := s.Ops.MoveLocalDetailed(ctx, src, b.SrcPath, dst, b.DstPath, b.Conflict, pw.progress)
 	if err != nil {
 		return err
 	}

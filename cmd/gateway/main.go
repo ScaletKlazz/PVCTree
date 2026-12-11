@@ -134,6 +134,9 @@ func run() error {
 				}
 			},
 			OnPolicyRevoked: policyRevokedHook(ix, clusterID, log.Printf),
+			Generation: func(ctx context.Context, route coordinator.Route) (uint64, error) {
+				return agents.Generation(ctx, route)
+			},
 			Fence: func(ctx context.Context, old coordinator.Route, newGen uint64) error {
 				return agents.Control(ctx, old, newGen, func(c *agent.Client, uid, tok string) error { return c.Fence(ctx, uid, tok) })
 			},

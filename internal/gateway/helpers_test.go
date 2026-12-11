@@ -10,7 +10,7 @@ import (
 )
 
 // serve starts h and returns its host:port.
-func serve(t *testing.T, h http.Handler) string {
+func serve(t testing.TB, h http.Handler) string {
 	t.Helper()
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)

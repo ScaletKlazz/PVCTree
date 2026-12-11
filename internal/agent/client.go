@@ -158,6 +158,14 @@ func (c *Client) Fence(ctx context.Context, uid, tok string) error {
 	return c.call(ctx, "POST", uid, tok, "fence", nil, nil)
 }
 
+func (c *Client) Generation(ctx context.Context, uid, tok string) (uint64, error) {
+	var out struct {
+		Gen uint64 `json:"gen"`
+	}
+	err := c.call(ctx, "GET", uid, tok, "fence", nil, &out)
+	return out.Gen, err
+}
+
 // Content opens a file for streaming. Conditional and Range headers in hdr are forwarded; the caller
 // owns resp.Body and must check resp.StatusCode (200, 206, 304 and 416 are returned as is).
 func (c *Client) Content(ctx context.Context, uid, tok, p string, hdr http.Header) (*http.Response, error) {

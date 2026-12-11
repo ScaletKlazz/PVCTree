@@ -490,7 +490,11 @@ func (t *xfer) hashFile(rel string) ([]byte, error) {
 // verifySum re-reads the committed file and compares it with the hash computed for it. A mismatch deletes the copy: a silent
 // corruption is worse than a failed file.
 func (t *xfer) verifySum(dst string, want []byte) error {
-	if got, err := t.hashFile(dst); err == nil && !equals(got, want) {
+	got, err := t.hashFile(dst)
+	if err != nil {
+		return fmt.Errorf("verify %s: %w", dst, err)
+	}
+	if !equals(got, want) {
 		_ = t.root().Remove(dst)
 		return fmt.Errorf("%w: %s", ErrChecksum, dst)
 	}

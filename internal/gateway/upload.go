@@ -9,7 +9,10 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"pvc-gateway/internal/agent"
@@ -25,11 +28,20 @@ const uploadTTL = 24 * time.Hour
 // ponytail: the part set is in gateway memory, so a gateway restart forgets sessions (temp files stay until the volume
 // is cleaned); upgrade: persist a manifest next to the temp file.
 type session struct {
+	mu                   sync.Mutex
 	id, uid, pvUID, user string
 	path                 string
 	size, partSize       int64
 	parts                map[int]bool
 	last                 time.Time
+	busy                 map[int]bool
+	digests              map[int]partDigest
+	closing, closed      bool
+}
+
+type partDigest struct {
+	sum      string
+	retained bool // an acknowledged or ambiguous attempt may have written this range
 }
 
 func (s *session) nparts() int {
@@ -48,20 +60,14 @@ type uploadOut struct {
 }
 
 func (s *Server) out(x *session) uploadOut {
+	x.mu.Lock()
 	parts := make([]int, 0, len(x.parts))
 	for n := range x.parts {
 		parts = append(parts, n)
 	}
-	sortInts(parts)
+	x.mu.Unlock()
+	slices.Sort(parts)
 	return uploadOut{x.id, x.path, x.size, x.partSize, parts}
-}
-
-func sortInts(a []int) {
-	for i := 1; i < len(a); i++ {
-		for j := i; j > 0 && a[j] < a[j-1]; j-- {
-			a[j], a[j-1] = a[j-1], a[j]
-		}
-	}
 }
 
 // notBound answers 409 for a PVC without a volume and reports whether it did. Upload calls check it before the session lookup,
@@ -150,9 +156,7 @@ func (s *Server) getUpload(w http.ResponseWriter, r *http.Request, p *pctx) {
 		writeErr(w, err)
 		return
 	}
-	s.umu.Lock()
 	o := s.out(x)
-	s.umu.Unlock()
 	writeJSON(w, o)
 }
 
@@ -177,7 +181,7 @@ func (s *Server) putPart(w http.ResponseWriter, r *http.Request, p *pctx) {
 		writeErr(w, fmt.Errorf("%w: part %d must be %d bytes (Content-Length)", agent.ErrBadPart, n, size))
 		return
 	}
-	digest := r.Header.Get("X-Content-SHA256")
+	digest := strings.ToLower(r.Header.Get("X-Content-SHA256"))
 	if digest == "" {
 		writeErr(w, badReq("X-Content-SHA256 is required"))
 		return
@@ -187,20 +191,56 @@ func (s *Server) putPart(w http.ResponseWriter, r *http.Request, p *pctx) {
 		return
 	}
 	defer s.slots.release(p.info.UID)
-	s.umu.Lock()
+	x.mu.Lock()
+	if x.closed {
+		x.mu.Unlock()
+		writeErr(w, errNoSession)
+		return
+	}
+	if x.closing || x.busy[n] {
+		x.mu.Unlock()
+		writeErr(w, errTooMany)
+		return
+	}
+	binding := x.digests[n]
+	if binding.sum != "" && binding.sum != digest {
+		x.mu.Unlock()
+		writeErr(w, fmt.Errorf("%w: part %d has a different SHA-256; start a new upload for changed content", agent.ErrBadPart, n))
+		return
+	}
+	if x.busy == nil {
+		x.busy = map[int]bool{}
+		x.digests = map[int]partDigest{}
+	}
+	binding.sum = digest
+	x.busy[n], x.digests[n] = true, binding
 	x.last = s.cfg.Now()
 	delete(x.parts, n) // until the Agent confirms, the part is not done; a failed rewrite may have damaged it
-	s.umu.Unlock()
+	x.mu.Unlock()
 	err = s.live(r.Context(), p.info.UID, auth.PermWrite, func(c *agent.Client, tok string, _ coordinator.Route) error {
 		return c.PutPart(r.Context(), p.info.UID, tok, x.id, n, int64(n)*x.partSize, size, digest, r.Body)
 	})
+	x.mu.Lock()
+	delete(x.busy, n)
+	x.last = s.cfg.Now()
+	if err == nil {
+		x.parts[n] = true
+		binding.retained = true
+	} else if !errors.Is(err, agent.ErrChecksum) && !errors.Is(err, agent.ErrBadPart) {
+		binding.retained = true
+	}
+	if !binding.retained && err != nil {
+		// Only a definitely rejected first attempt may release the digest. A
+		// later bad retry cannot unpin an earlier, possibly still active writer.
+		delete(x.digests, n)
+	} else {
+		x.digests[n] = binding
+	}
+	x.mu.Unlock()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	s.umu.Lock()
-	x.parts[n] = true
-	s.umu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -214,13 +254,16 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request, p *pctx)
 		return
 	}
 	s.idempotent(w, r, p, nil, func(w http.ResponseWriter, r *http.Request) {
-		s.umu.Lock()
+		x.mu.Lock()
 		missing := x.nparts() - len(x.parts)
-		s.umu.Unlock()
-		if missing > 0 {
+		if x.closed || x.closing || len(x.busy) > 0 || missing > 0 {
+			x.mu.Unlock()
 			writeErr(w, fmt.Errorf("%w: %d of %d parts missing", agent.ErrIncomplete, missing, x.nparts()))
 			return
 		}
+		x.closing = true
+		x.mu.Unlock()
+		defer func() { x.mu.Lock(); x.closing = false; x.mu.Unlock() }()
 		var res agent.UploadResult
 		err := s.live(r.Context(), p.info.UID, auth.PermWrite, func(c *agent.Client, tok string, _ coordinator.Route) (err error) {
 			res.Entry, res.SHA256, err = c.CompleteUpload(r.Context(), p.info.UID, tok, x.id, x.path, x.size)
@@ -230,6 +273,9 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request, p *pctx)
 			writeErr(w, err)
 			return
 		}
+		x.mu.Lock()
+		x.closed = true
+		x.mu.Unlock()
 		s.umu.Lock()
 		delete(s.uploads, x.id)
 		s.umu.Unlock()
@@ -244,6 +290,15 @@ func (s *Server) abortUpload(w http.ResponseWriter, r *http.Request, p *pctx) {
 		writeErr(w, err)
 		return
 	}
+	x.mu.Lock()
+	if x.closed || x.closing || len(x.busy) > 0 {
+		x.mu.Unlock()
+		writeErr(w, errTooMany)
+		return
+	}
+	x.closing = true
+	x.mu.Unlock()
+	defer func() { x.mu.Lock(); x.closing = false; x.mu.Unlock() }()
 	err = s.live(r.Context(), p.info.UID, auth.PermWrite, func(c *agent.Client, tok string, _ coordinator.Route) error {
 		return c.AbortUpload(r.Context(), p.info.UID, tok, x.id)
 	})
@@ -251,6 +306,9 @@ func (s *Server) abortUpload(w http.ResponseWriter, r *http.Request, p *pctx) {
 		writeErr(w, err)
 		return
 	}
+	x.mu.Lock()
+	x.closed = true
+	x.mu.Unlock()
 	s.umu.Lock()
 	delete(s.uploads, x.id)
 	s.umu.Unlock()
@@ -263,14 +321,23 @@ func (s *Server) SweepUploads(ctx context.Context) {
 	now := s.cfg.Now()
 	var dead []*session
 	s.umu.Lock()
-	for id, x := range s.uploads {
-		if now.Sub(x.last) >= uploadTTL {
-			dead = append(dead, x)
-			delete(s.uploads, id)
-		}
+	sessions := make([]*session, 0, len(s.uploads))
+	for _, x := range s.uploads {
+		sessions = append(sessions, x)
 	}
 	s.umu.Unlock()
+	for _, x := range sessions {
+		x.mu.Lock()
+		if !x.closed && !x.closing && len(x.busy) == 0 && now.Sub(x.last) >= uploadTTL {
+			x.closed = true
+			dead = append(dead, x)
+		}
+		x.mu.Unlock()
+	}
 	for _, x := range dead {
+		s.umu.Lock()
+		delete(s.uploads, x.id)
+		s.umu.Unlock()
 		err := s.live(ctx, x.uid, auth.PermWrite, func(c *agent.Client, tok string, _ coordinator.Route) error {
 			return c.AbortUpload(ctx, x.uid, tok, x.id)
 		})

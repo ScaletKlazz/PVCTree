@@ -35,9 +35,11 @@ type Server struct {
 	Now        func() time.Time
 	sweep      lazySweep
 
-	mu       sync.Mutex
-	fence    map[string]uint64 // uid -> minimum accepted route generation (monotonic)
-	inflight map[string]map[*struct{}]context.CancelFunc
+	mu         sync.Mutex
+	fence      map[string]uint64 // uid -> minimum accepted route generation (monotonic)
+	inflight   map[string]map[*bool]context.CancelFunc
+	releasing  map[string]bool
+	readLeases map[string]*readLease
 }
 
 // scanLine is one NDJSON line of a scan stream. The stream is complete only after a line with Done.
@@ -128,6 +130,8 @@ func (s *Server) Handler() http.Handler {
 		done(w, s.Ops.AbortUpload(v, r.PathValue("id")))
 	})
 	s.xferRoutes(mux)
+	s.readLeaseRoutes(mux)
+	mux.HandleFunc("GET /v1/volumes/{uid}/fence", s.generationHandler)
 	mux.HandleFunc("POST /v1/volumes/{uid}/fence", s.fenceHandler)
 	mux.HandleFunc("POST /v1/volumes/{uid}/release", s.releaseHandler)
 	return mux
@@ -165,7 +169,7 @@ func done(w http.ResponseWriter, err error) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// authorize checks token, uid binding, permission and route generation, in that order.
+// authorize checks the signed token, UID binding and permission. begin enforces the generation.
 func (s *Server) authorize(r *http.Request, perm string) (auth.AgentClaims, error) {
 	var c auth.AgentClaims
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -180,29 +184,78 @@ func (s *Server) authorize(r *http.Request, perm string) (auth.AgentClaims, erro
 
 func (s *Server) guard(perm string, h func(http.ResponseWriter, *http.Request, Volume)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := s.authorize(r, perm)
-		if err == nil {
-			s.mu.Lock()
-			stale := c.Gen < s.fence[c.UID]
-			s.mu.Unlock()
-			if stale {
-				err = ErrStaleRoute
+		var c auth.AgentClaims
+		var err error
+		parent := r.Context()
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if strings.HasPrefix(tok, readLeasePrefix) {
+			var leaseCtx context.Context
+			c, leaseCtx, err = s.readLeaseAccess(r, tok, perm)
+			if err == nil {
+				var cancel context.CancelFunc
+				parent, cancel = context.WithCancel(parent)
+				stop := context.AfterFunc(leaseCtx, cancel)
+				defer func() { stop(); cancel() }()
 			}
+		} else {
+			c, err = s.authorize(r, perm)
 		}
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		v, ok := s.Volumes(c.UID)
-		if !ok {
-			writeErr(w, ErrUnknownVolume)
+		ctx, v, finish, err := s.begin(parent, c)
+		if err != nil {
+			writeErr(w, err)
 			return
 		}
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		defer s.track(c.UID, cancel)()
+		defer finish()
+		stop := context.AfterFunc(ctx, func() { _ = r.Body.Close() })
+		defer stop()
 		h(w, r.WithContext(ctx), v)
 	}
+}
+
+// begin checks the fence and registers cancellation under the same lock as release.
+func (s *Server) begin(parent context.Context, c auth.AgentClaims) (context.Context, Volume, func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := parent.Err(); err != nil {
+		return nil, Volume{}, nil, err
+	}
+	if c.Gen < s.fence[c.UID] {
+		return nil, Volume{}, nil, ErrStaleRoute
+	}
+	if s.releasing[c.UID] {
+		return nil, Volume{}, nil, ErrReleased
+	}
+	v, ok := s.Volumes(c.UID)
+	if !ok {
+		return nil, Volume{}, nil, ErrUnknownVolume
+	}
+	if s.fence == nil {
+		s.fence = map[string]uint64{}
+	}
+	s.fence[c.UID] = c.Gen
+	ctx, cancel := context.WithCancel(parent)
+	untrack := s.trackLocked(c.UID, cancel)
+	return ctx, v, func() { cancel(); untrack() }, nil
+}
+
+// generationHandler permits a restarted gateway to discover the surviving
+// agent's high-water mark. Only control tokens may query it, regardless of Gen.
+func (s *Server) generationHandler(w http.ResponseWriter, r *http.Request) {
+	c, err := s.authorize(r, auth.PermFence)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	s.mu.Lock()
+	gen := s.fence[c.UID]
+	s.mu.Unlock()
+	writeJSON(w, struct {
+		Gen uint64 `json:"gen"`
+	}{gen})
 }
 
 func (s *Server) fenceHandler(w http.ResponseWriter, r *http.Request) {
@@ -224,21 +277,23 @@ func (s *Server) fenceHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// track registers a cancel func for the volume's in-flight request and returns its unregister func.
-func (s *Server) track(uid string, cancel context.CancelFunc) func() {
-	k := new(struct{})
-	s.mu.Lock()
+// trackLocked registers a cancel func under mu and returns its unregister func.
+func (s *Server) trackLocked(uid string, cancel context.CancelFunc) func() {
+	// Non-zero-sized keys: distinct zero-sized allocations may share an address.
+	k := new(bool)
 	if s.inflight == nil {
-		s.inflight = map[string]map[*struct{}]context.CancelFunc{}
+		s.inflight = map[string]map[*bool]context.CancelFunc{}
 	}
 	if s.inflight[uid] == nil {
-		s.inflight[uid] = map[*struct{}]context.CancelFunc{}
+		s.inflight[uid] = map[*bool]context.CancelFunc{}
 	}
 	s.inflight[uid][k] = cancel
-	s.mu.Unlock()
 	return func() {
 		s.mu.Lock()
 		delete(s.inflight[uid], k)
+		if len(s.inflight[uid]) == 0 {
+			delete(s.inflight, uid)
+		}
 		s.mu.Unlock()
 	}
 }
@@ -252,6 +307,26 @@ func (s *Server) releaseHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	if s.releasing == nil {
+		s.releasing = map[string]bool{}
+	}
+	if s.releasing[c.UID] {
+		s.mu.Unlock()
+		writeErr(w, ErrReleased)
+		return
+	}
+	s.releasing[c.UID] = true
+	for id, lease := range s.readLeases {
+		if lease.uid == c.UID {
+			lease.cancel()
+			delete(s.readLeases, id)
+		}
+	}
+	defer func() {
+		s.mu.Lock()
+		delete(s.releasing, c.UID)
+		s.mu.Unlock()
+	}()
 	cancels := make([]context.CancelFunc, 0, len(s.inflight[c.UID]))
 	for _, cancel := range s.inflight[c.UID] {
 		cancels = append(cancels, cancel)

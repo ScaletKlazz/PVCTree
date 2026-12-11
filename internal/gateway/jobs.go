@@ -80,7 +80,10 @@ func (st *jobStore) add(x *job, now time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for id, o := range st.jobs { // prune old finished jobs on the way in
-		if !o.ended.IsZero() && now.Sub(o.ended) > jobKeep {
+		o.mu.Lock()
+		ended := o.ended
+		o.mu.Unlock()
+		if !ended.IsZero() && now.Sub(ended) > jobKeep {
 			delete(st.jobs, id)
 		}
 	}
@@ -176,7 +179,9 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	}
 	s.idempotent(w, r, src, raw, func(w http.ResponseWriter, r *http.Request) {
 		x := s.startJob(a.Name, src.info.UID, req.Kind, func(ctx context.Context, x *job) error {
-			return s.runTransfer(ctx, x, req.Kind, src, dst, paths, dir, agent.Conflict(req.Conflict))
+			return s.withJobAccess(ctx, a.Name, []jobAccess{{src, srcNeed}, {dst, auth.PermWrite}}, func(ctx context.Context) error {
+				return s.runTransfer(ctx, x, req.Kind, src, dst, paths, dir, agent.Conflict(req.Conflict))
+			})
 		})
 		writeJSON(w, x.view())
 	})
@@ -278,8 +283,11 @@ func (s *Server) runTransfer(ctx context.Context, x *job, kind string, src, dst 
 			}
 		}
 		if err != nil {
-			if isCancel(err) || ctx.Err() != nil {
-				return ctx.Err()
+			if cause := context.Cause(ctx); cause != nil {
+				return cause
+			}
+			if isCancel(err) {
+				return err // a remote cancellation must not become a nil local ctx.Err()
 			}
 			if perItem(err) {
 				x.update(func(j *jobJSON) {
@@ -319,6 +327,9 @@ func (s *Server) invalidate(p *pctx, dir string) {
 
 // transferOne runs one source path to completion on the right agent(s).
 func (s *Server) transferOne(ctx context.Context, x *job, kind string, src, dst *pctx, from, to string, c agent.Conflict) error {
+	if err := checkJobAccess(ctx); err != nil {
+		return err
+	}
 	srt, err := s.awaitRoute(ctx, src.info.UID)
 	if err != nil {
 		return err
@@ -339,6 +350,9 @@ func (s *Server) transferOne(ctx context.Context, x *job, kind string, src, dst 
 		srcPerm = auth.PermWrite
 	}
 	var st *agent.NDJSONStream
+	if err := checkJobAccess(ctx); err != nil {
+		return err
+	}
 	route := "cross-agent"
 	switch {
 	case src.info.UID == dst.info.UID:
@@ -367,12 +381,15 @@ func (s *Server) transferOne(ctx context.Context, x *job, kind string, src, dst 
 		return err
 	}
 	defer st.Close()
-	return s.follow(x, st)
+	return s.follow(ctx, x, st)
 }
 
 // follow folds an agent progress stream into the job.
-func (s *Server) follow(x *job, st *agent.NDJSONStream) error {
+func (s *Server) follow(ctx context.Context, x *job, st *agent.NDJSONStream) error {
 	for {
+		if err := checkJobAccess(ctx); err != nil {
+			return err
+		}
 		var p agent.Progress
 		ok, err := st.Next(&p)
 		if err != nil {
@@ -402,6 +419,9 @@ func (s *Server) follow(x *job, st *agent.NDJSONStream) error {
 // pullTree walks the source through its agent's scan and has the destination agent pull file by file. A move deletes each
 // source file right after it landed (design decision 3), then the emptied directories.
 func (s *Server) pullTree(ctx context.Context, x *job, kind string, src, dst *pctx, srt, drt coordinator.Route, from, to string, c agent.Conflict) error {
+	if err := checkJobAccess(ctx); err != nil {
+		return err
+	}
 	x.update(func(j *jobJSON) { j.Path = "cross-agent" })
 	ag := s.cfg.Agents
 	sc, dc := ag.client(srt), ag.client(drt)
@@ -466,6 +486,9 @@ func (s *Server) pullTree(ctx context.Context, x *job, kind string, src, dst *pc
 		}
 	}
 	if kind == "move" {
+		if err := checkJobAccess(ctx); err != nil {
+			return err
+		}
 		if err := sc.Remove(ctx, src.info.UID, ag.token(srt, auth.PermWrite), from, false); err != nil && !errors.Is(err, errNotExist()) {
 			x.update(func(j *jobJSON) {
 				_, code := classify(err)
@@ -477,23 +500,31 @@ func (s *Server) pullTree(ctx context.Context, x *job, kind string, src, dst *pc
 }
 
 func (s *Server) pullFile(ctx context.Context, x *job, kind string, src, dst *pctx, srt, drt coordinator.Route, from, to string, c agent.Conflict, t indexer.EntryType) error {
+	if err := checkJobAccess(ctx); err != nil {
+		return err
+	}
 	if t != indexer.TypeFile { // symlinks and special files are not pulled across agents
 		x.update(func(j *jobJSON) { j.Skipped++ })
 		return nil
 	}
 	ag := s.cfg.Agents
-	st, err := ag.client(drt).Pull(ctx, ag.token(drt, auth.PermWrite), agent.PullRequest{
-		SrcUID: src.info.UID, SrcPath: from, SrcAgent: srt.Addr, SrcToken: ag.token(srt, auth.PermRead),
-		DstUID: dst.info.UID, DstPath: to, Conflict: c, Chunk: s.cfg.ChunkSize})
-	if err != nil {
-		return err
-	}
-	ferr := s.follow(x, st)
-	st.Close()
+	ferr := s.withSourceReadLease(ctx, srt, from, func(ctx context.Context, token string) error {
+		st, err := ag.client(drt).Pull(ctx, ag.token(drt, auth.PermWrite), agent.PullRequest{
+			SrcUID: src.info.UID, SrcPath: from, SrcAgent: srt.Addr, SrcToken: token,
+			DstUID: dst.info.UID, DstPath: to, Conflict: c, Chunk: s.cfg.ChunkSize})
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		return s.follow(ctx, x, st)
+	})
 	if ferr != nil {
 		return ferr
 	}
 	if kind == "move" { // the gateway deletes the source: the destination agent never holds a write token for it
+		if err := checkJobAccess(ctx); err != nil {
+			return err
+		}
 		return ag.client(srt).Remove(ctx, src.info.UID, ag.token(srt, auth.PermWrite), from, false)
 	}
 	return nil
@@ -532,43 +563,51 @@ func (s *Server) chmodHandler(w http.ResponseWriter, r *http.Request, p *pctx) {
 	}
 	s.idempotent(w, r, p, raw, func(w http.ResponseWriter, r *http.Request) {
 		run := func(ctx context.Context, x *job) error {
-			for _, pth := range paths {
-				err := s.live(ctx, p.info.UID, auth.PermWrite, func(c *agent.Client, tok string, _ coordinator.Route) error {
-					st, err := c.ChmodStream(ctx, tok, agent.ChmodRequest{VolUID: p.info.UID, Paths: []string{pth}, Mode: spec.Mode, Owner: spec.UID, Group: spec.GID, Recursive: spec.Recursive})
-					if err != nil {
+			return s.withJobAccess(ctx, p.user.Name, []jobAccess{{p, auth.PermWrite}}, func(ctx context.Context) error {
+				for _, pth := range paths {
+					if err := checkJobAccess(ctx); err != nil {
 						return err
 					}
-					defer st.Close()
-					for {
-						var ev agent.Progress
-						ok, err := st.Next(&ev)
+					err := s.live(ctx, p.info.UID, auth.PermWrite, func(c *agent.Client, tok string, _ coordinator.Route) error {
+						st, err := c.ChmodStream(ctx, tok, agent.ChmodRequest{VolUID: p.info.UID, Paths: []string{pth}, Mode: spec.Mode, Owner: spec.UID, Group: spec.GID, Recursive: spec.Recursive})
 						if err != nil {
 							return err
 						}
-						if !ok {
-							break
+						defer st.Close()
+						for {
+							if err := checkJobAccess(ctx); err != nil {
+								return err
+							}
+							var ev agent.Progress
+							ok, err := st.Next(&ev)
+							if err != nil {
+								return err
+							}
+							if !ok {
+								break
+							}
+							if x != nil {
+								x.update(func(j *jobJSON) { j.FilesDone++; j.Files = j.FilesDone; j.Current = ev.Path })
+							}
+						}
+						res, err := st.ChmodSummary()
+						if err != nil {
+							return err
 						}
 						if x != nil {
-							x.update(func(j *jobJSON) { j.FilesDone++; j.Files = j.FilesDone; j.Current = ev.Path })
+							x.update(func(j *jobJSON) { j.Failed = append(j.Failed, res.Failed...) })
+						} else if len(res.Failed) > 0 {
+							return agent.ErrPermission
 						}
-					}
-					res, err := st.ChmodSummary()
+						return nil
+					})
 					if err != nil {
 						return err
 					}
-					if x != nil {
-						x.update(func(j *jobJSON) { j.Failed = append(j.Failed, res.Failed...) })
-					} else if len(res.Failed) > 0 {
-						return agent.ErrPermission
-					}
-					return nil
-				})
-				if err != nil {
-					return err
 				}
-			}
-			s.invalidate(p, path.Dir(paths[0]))
-			return nil
+				s.invalidate(p, path.Dir(paths[0]))
+				return nil
+			})
 		}
 		if !spec.Recursive {
 			if err := run(r.Context(), nil); err != nil {

@@ -115,6 +115,9 @@ type Hooks struct {
 	// Fence tells the old agent to reject generations below newGen. It runs before the new route is
 	// published; an error keeps the old route and the reconcile is retried.
 	Fence func(ctx context.Context, old Route, newGen uint64) error
+	// Generation reads an authenticated agent high-water mark before publication.
+	// With this hook, both endpoints are fenced before the new route is exposed.
+	Generation func(ctx context.Context, route Route) (uint64, error)
 	// OnPolicyRevoked fires when allow-read turns false (again after it was true in between, and at first sight if it starts false):
 	// the gateway evicts the PVC's index. It is NOT a deletion: the UID stays registered and the index can be rebuilt when the
 	// label goes back to true.

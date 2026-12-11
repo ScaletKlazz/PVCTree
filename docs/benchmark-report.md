@@ -2,6 +2,18 @@
 
 [English](benchmark-report.en.md) · [测试报告](unit-test-report.zh-CN.md) · [项目说明](../README.zh-CN.md)
 
+## 上传状态快照：2026 年 12 月 11 日
+
+[状态查询基准](../internal/gateway/upload_concurrency_test.go)复制并排序 65,536 个已确认分片编号，相当于按 1 MiB 分片上传 64 GiB 文件。会话锁仅保护快照复制，`slices.Sort` 在锁外执行，整个过程不持有全局上传表锁，替换了原先平方复杂度的插入排序。
+
+| 本地轮次 | 每次快照耗时 | 内存分配 |
+| --- | ---: | ---: |
+| 1 | 6.87 ms | 约 512 KiB，1 次分配 |
+| 2 | 6.75 ms | 约 512 KiB，1 次分配 |
+| 3 | 7.14 ms | 约 512 KiB，1 次分配 |
+
+环境为 Windows `amd64`、Go 1.27.0、Intel Core i5-13500H，命令为 `go test -run '^$' -bench '^BenchmarkUploadStatus65536Parts$' -benchmem -benchtime=500ms -count=3 ./internal/gateway`。这里只测量进程内的快照与排序，不包含 JSON 编码、HTTP 或文件读写，不能当作接口总延迟或上传吞吐。新的上传完整性检查会先暂存分片，再写入共享文件，额外磁盘读写尚未重新测量；下方历史传输吞吐早于这项修改。
+
 ## 当前工作树复测：2026 年 12 月 9 日
 
 环境：Windows 11 专业版（`amd64`）、Intel Core i5-13500H（12 核 / 16 线程）、63.5 GiB 可用物理内存、Go 1.27.0。前端使用 Bun 1.3.14、Node.js 25.2.1 和 Vitest 1.6.1。以下是同一台开发机上的实测，不是集群结果。

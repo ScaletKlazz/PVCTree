@@ -23,6 +23,8 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - run: go test ./...
+      - name: Race-check Agent, Gateway and coordinator
+        run: go test -race -p 1 ./internal/agent ./internal/gateway ./internal/coordinator
 
   web:
     name: Web tests and build

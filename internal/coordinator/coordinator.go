@@ -899,7 +899,40 @@ func (c *Coordinator) publish(ctx context.Context, st *pvcState, nr Route) error
 	if old == nil {
 		old = st.prev
 	}
-	nr.Gen = st.gen + 1
+	high := st.gen
+	if c.hooks.Generation != nil {
+		routes := []Route{nr}
+		if old != nil && old.Addr != nr.Addr {
+			routes = append(routes, *old)
+		}
+		for i, rt := range routes {
+			hctx, cancel := context.WithTimeout(ctx, c.cfg.FenceTimeout)
+			gen, err := c.hooks.Generation(hctx, rt)
+			cancel()
+			if err != nil {
+				if i > 0 && transportFailure(err) && c.agentGone(ctx, rt) {
+					continue
+				}
+				return fmt.Errorf("read generation %s: %w", rt.Addr, err)
+			}
+			high = max(high, gen)
+		}
+	}
+	if high == ^uint64(0) {
+		return fmt.Errorf("route generation exhausted")
+	}
+	nr.Gen = high + 1
+	if c.hooks.Generation != nil {
+		if c.hooks.Fence == nil {
+			return fmt.Errorf("generation recovery requires a fence hook")
+		}
+		hctx, cancel := context.WithTimeout(ctx, c.cfg.FenceTimeout)
+		err := c.hooks.Fence(hctx, nr, nr.Gen)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("fence target %s gen %d: %w", nr.Addr, nr.Gen, err)
+		}
+	}
 	var drain *drainState
 	if old != nil {
 		prevAccess := st.info.Access

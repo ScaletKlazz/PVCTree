@@ -73,3 +73,7 @@ func (a *Agents) Control(ctx context.Context, r coordinator.Route, gen uint64, f
 	r.Gen = gen
 	return fn(a.client(r), r.PVCUID, a.token(r, auth.PermFence))
 }
+
+func (a *Agents) Generation(ctx context.Context, r coordinator.Route) (uint64, error) {
+	return a.client(r).Generation(ctx, r.PVCUID, a.token(r, auth.PermFence))
+}

@@ -404,26 +404,27 @@ async function confirmDelete(items) {
     return ElMessageBox.confirm(body, title, { type: 'warning', confirmButtonText: tr('delete'), confirmButtonClass: 'el-button--danger', cancelButtonText: tr('cancel') }).catch(() => false);
 }
 
-function trackDelete(r) {
-    track('delete', r.name, r.full, (k) => api.removeFile(uid.value, r.full, k), () => tr('deleted', { name: r.name }), r.type === 'directory' ? () => tr('directory') : '');
+function trackDelete(r, context) {
+    return track('delete', r.name, r.full, (k) => api.removeFile(context.uid, r.full, k), () => tr('deleted', { name: r.name }), r.type === 'directory' ? () => tr('directory') : '', context);
 }
 
 async function doRemove(r) {
-    if (await confirmDelete([r])) trackDelete(r);
+    const context = { uid: uid.value, dir: path.value };
+    if (await confirmDelete([r])) trackDelete(r, context);
 }
 
 // Each item is its own tracked operation, so one failure does not hide the others' results.
 // ponytail: at most 4 deletes in flight; a server-side batch endpoint would cut round trips for very large selections.
 async function removeSelected() {
+    const context = { uid: uid.value, dir: path.value };
     const items = selected.value.filter(selectable);
     if (!items.length || !(await confirmDelete(items))) return;
     sel.clear();
     const queue = [...items];
     const worker = async () => {
         for (let r; (r = queue.shift()); ) {
-            trackDelete(r);
-            const item = ops.value.find((o) => o.target === r.full && o.state === 'running');
-            if (item) await new Promise((res) => { const stop = watch(() => item.state, (s) => { if (s !== 'running') { stop(); res(); } }); });
+            const item = trackDelete(r, context);
+            if (item.state === 'running') await new Promise((res) => { const stop = watch(() => item.state, (s) => { if (s !== 'running') { stop(); res(); } }); });
         }
     };
     await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
@@ -505,9 +506,9 @@ async function doDownload(r) {
 }
 
 // Runs a file operation in the task panel instead of blocking the page; the affected row shows a spinner.
-function track(kind, name, target, run, okMsg, detail = '') {
-    const owner = uid.value;
-    const dir = path.value;
+function track(kind, name, target, run, okMsg, detail = '', context = { uid: uid.value, dir: path.value }) {
+    const owner = context.uid;
+    const dir = context.dir;
     const item = reactive({
         id: '', kind, target, state: 'queued', slow: false, elapsed: 0, retryable: false, error: null, task: null,
         get name() { return typeof name === 'function' ? name() : name; },
@@ -532,6 +533,7 @@ function track(kind, name, target, run, okMsg, detail = '') {
     item.id = task.id;
     ops.value.unshift(item);
     task.start();
+    return item;
 }
 
 async function refreshAfterChange(owner, dir) {

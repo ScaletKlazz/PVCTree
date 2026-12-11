@@ -2,6 +2,26 @@
 
 [English](unit-test-report.md) · [性能基准报告](benchmark-report.md) · [项目说明](../README.zh-CN.md)
 
+## 可靠性修复回归：2026 年 12 月 11 日
+
+最终 `go test -p 1 -count=1 ./...` 全量运行通过 328 个顶层用例，包括 Helm 4.3.3 Chart 检查和发布工具；4 个 Windows 符号链接用例跳过。`go vet ./...` 以及 Agent、Gateway、协调器三个完整测试包的 `go test -race -p 1 -count=1` 检测也通过。前端 21 个文件、152 项测试通过，生产构建成功，仍有包体积提示。本轮基于 Windows、临时文件、模拟 Kubernetes 客户端和回环 HTTP，不是已部署集群的验收。
+
+| 范围 | 回归证据 |
+| --- | --- |
+| 删除上下文 | [真实 Vue 处理函数测试](../web/src/deleteContext.test.js)：确认弹窗期间或队列执行期间切换 PVC，后续删除及失败重试仍指向原 PVC。 |
+| 并发上传 | [网关测试](../internal/gateway/upload_concurrency_test.go)：同分片重叠重试、不同分片并行、提交互斥、活跃会话清理及结果不确定时的摘要绑定；[代理测试](../internal/agent/safety_test.go)：迟到的错误分片不能修改已经提交的文件。 |
+| Fencing 与重启 | [各传输接口](../internal/agent/safety_test.go)均拒绝旧代次令牌；[协调器测试](../internal/coordinator/generation_test.go)覆盖节点代理、临时代理存活时的恢复，以及双端代次查询和恢复失败时拒绝发布。 |
+| 释放与取消 | [并发 HTTP 测试](../internal/agent/safety_test.go)：扫描、复制、移动、拉取和权限修改，每类同时启动 4 个请求并确认全部取消；同代理跨卷复制、移动也登记源卷。 |
+| 权限撤销 | [后台任务测试](../internal/gateway/job_access_test.go)：策略或用户授权变化、PV 重新绑定后不再处理后续文件；无进度的复制、权限修改和拉取也会取消，撤权失败的移动保留源文件，远端取消不会误报为任务成功。网关已观察到新策略后，无进度任务默认每秒检查一次。 |
+| 跨代理传输时限 | [租约测试](../internal/agent/read_lease_test.go)覆盖文件、UID、接口限制，以及续期、过期、fencing、取消正在读取的请求；[网关测试](../internal/gateway/read_lease_test.go)在多 Range 拉取期间将可控时钟推进到 75 秒，并验证续期失败时取消。这是过期逻辑回归，不是大文件吞吐实测。 |
+| 校验与状态查询 | [校验测试](../internal/agent/safety_test.go)确认目标读取错误被返回；[状态测试与基准](../internal/gateway/upload_concurrency_test.go)确认快照排序结果和独立会话锁。 |
+
+跨代理移动单个文件时的 `skip` 行为按既定语义保留并固定为回归测试：保留已存在的目标，删除源文件。撤销权限会取消后续执行，不会回滚已经完成的修改。
+
+并发检测命令为 `go test -race -p 1 ./internal/agent ./internal/gateway ./internal/coordinator`，[CI 工作流](../.github/workflows/ci.yml)已加入这一检查。Vue 用例执行真实 SFC 处理函数，但弹窗和网络经过模拟，不是浏览器渲染验收。
+
+**升级边界：**代次查询和可续期的文件只读租约属于新增内部 Agent API，网关、节点代理和已经运行的每 PVC 临时代理需要同步升级，旧代理会拒绝访问。本轮未验证真实 CSI、Linux 专属挂载与安全路径或已部署环境的混合版本升级。下方 12 月 9 日的覆盖率属于历史数据，不是这轮修改后的覆盖率。
+
 ## 本地实测：2026 年 12 月 9 日
 
 环境：Windows 11 专业版（`amd64`）、Go 1.27.0、Bun 1.3.14、Node.js 25.2.1、Vitest 1.6.1。测试基于本地工作树，不是已发布版本或 GitHub Actions 的运行结果。

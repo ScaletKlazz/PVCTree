@@ -2,6 +2,18 @@
 
 [简体中文](benchmark-report.md) · [Test report](unit-test-report.md) · [README](../README.md)
 
+## Upload Status Snapshot: December 11, 2026
+
+The [status benchmark](../internal/gateway/upload_concurrency_test.go) snapshots and sorts 65,536 confirmed part numbers, equivalent to a 64 GiB upload with 1 MiB parts. The session lock protects only the snapshot; sorting uses `slices.Sort` outside that lock and never holds the global upload registry lock. This replaces quadratic insertion sorting.
+
+| Local run | Time per snapshot | Allocation |
+| --- | ---: | ---: |
+| 1 | 6.87 ms | About 512 KiB, 1 allocation |
+| 2 | 6.75 ms | About 512 KiB, 1 allocation |
+| 3 | 7.14 ms | About 512 KiB, 1 allocation |
+
+Measured on Windows `amd64`, Go 1.27.0, Intel Core i5-13500H using `go test -run '^$' -bench '^BenchmarkUploadStatus65536Parts$' -benchmem -benchtime=500ms -count=3 ./internal/gateway`. This is an in-process snapshot/sort benchmark: it excludes JSON encoding, HTTP and file I/O, so it is not endpoint latency or upload throughput. The revised upload integrity path stages parts on disk before writing the shared file; that extra I/O has not been re-benchmarked here. Historical transfer throughput below predates that change.
+
 ## Local Retest: December 9, 2026
 
 Environment: Windows 11 Pro (`amd64`), Intel Core i5-13500H (12 cores / 16 threads), 63.5 GiB of usable physical memory, and Go 1.27.0. Web benchmarks use Bun 1.3.14, Node.js 25.2.1, and Vitest 1.6.1. These are local measurements on the working tree, not cluster results.
